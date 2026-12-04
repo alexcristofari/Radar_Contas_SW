@@ -28,13 +28,17 @@ def launch_fb_context(pw, profile_dir: Path, minimized: bool = False):
     args = ["--disable-notifications"]
     if minimized:
         args.append("--start-minimized")
-    return pw.chromium.launch_persistent_context(
-        str(profile_dir),
-        channel="chrome",
-        headless=False,
-        viewport={"width": 1280, "height": 900},
-        args=args,
-    )
+    kwargs = {
+        "channel": "chrome",
+        "headless": False,
+        "chromium_sandbox": True,
+        "args": args,
+    }
+    if minimized:
+        kwargs["viewport"] = {"width": 1280, "height": 900}
+    else:
+        kwargs["no_viewport"] = True
+    return pw.chromium.launch_persistent_context(str(profile_dir), **kwargs)
 
 
 def _check_auth_or_block(page) -> str | None:
@@ -61,16 +65,24 @@ def run_login(profile_dir: Path, group_url: str) -> int:
         with sync_playwright() as pw:
             ctx = launch_fb_context(pw, profile_dir, minimized=False)
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
-            page.goto(group_url, wait_until="domcontentloaded", timeout=60000)
+            page.goto("https://www.facebook.com/", wait_until="domcontentloaded", timeout=60000)
             opened = True
             print("FACEBOOK_LOGIN_READY", flush=True)
             deadline = time.time() + 300
+            went_to_group = False
             while time.time() < deadline:
-                if _check_auth_or_block(page) is None and page.locator('[role="feed"]').count() > 0:
-                    time.sleep(5)
-                    ctx.close()
-                    print("FACEBOOK_LOGIN_OK", flush=True)
-                    return 0
+                if _check_auth_or_block(page) is None:
+                    if not went_to_group and "/groups/" not in (page.url or "").lower():
+                        if page.locator('[role="feed"], [role="navigation"]').count() > 0:
+                            went_to_group = True
+                            page.goto(group_url, wait_until="domcontentloaded", timeout=60000)
+                            time.sleep(2.5)
+                            continue
+                    if "/groups/" in (page.url or "").lower() and page.locator('[role="feed"]').count() > 0:
+                        time.sleep(5)
+                        ctx.close()
+                        print("FACEBOOK_LOGIN_OK", flush=True)
+                        return 0
                 time.sleep(2.5)
             ctx.close()
             print("FACEBOOK_LOGIN_TIMEOUT: Login não concluído em 5 minutos.", file=sys.stderr, flush=True)

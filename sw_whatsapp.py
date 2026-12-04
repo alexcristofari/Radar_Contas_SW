@@ -156,8 +156,49 @@ def _click_matching_group(page, target_norm: str) -> bool:
     return False
 
 
+def _dismiss_blocking_dialogs(page) -> None:
+    """Fecha modais de boas-vindas/novidades do WhatsApp Web que bloqueiam cliques na barra lateral."""
+    for _ in range(3):
+        dlg = page.locator('[role="dialog"][aria-modal="true"]').first
+        if dlg.count() == 0 or not dlg.is_visible():
+            return
+        clicked = False
+        for sel in (
+            '[role="dialog"][aria-modal="true"] button[aria-label*="Fechar"]',
+            '[role="dialog"][aria-modal="true"] button[aria-label*="Close"]',
+            '[role="dialog"][aria-modal="true"] [data-icon="x"]',
+            '[role="dialog"][aria-modal="true"] button',
+        ):
+            btns = page.locator(sel)
+            for i in range(min(btns.count(), 5)):
+                b = btns.nth(i)
+                try:
+                    if not b.is_visible():
+                        continue
+                    txt = (b.inner_text() or b.get_attribute("aria-label") or "").strip().lower()
+                    if sel.endswith("button") and not any(
+                        k in txt for k in ("continuar", "continue", "ok", "fechar", "close", "agora nao", "agora não", "not now", "pular", "skip", "entendi", "got it")
+                    ):
+                        continue
+                    b.click(timeout=3000)
+                    time.sleep(0.5)
+                    clicked = True
+                    break
+                except Exception:
+                    continue
+            if clicked:
+                break
+        if not clicked:
+            try:
+                page.keyboard.press("Escape")
+                time.sleep(0.5)
+            except Exception:
+                return
+
+
 def _open_group(page, group_name: str) -> bool:
     target_norm = _norm_group(group_name)
+    _dismiss_blocking_dialogs(page)
     _clear_sidebar_search(page)
     if _click_matching_group(page, target_norm):
         return True
@@ -533,6 +574,7 @@ def run_scan(
             return 2
 
         time.sleep(1.5)
+        _dismiss_blocking_dialogs(page)
         t_boot = round(time.perf_counter() - t_boot0, 2)
         for group_name in groups:
             tg0 = time.perf_counter()
