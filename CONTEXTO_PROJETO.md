@@ -77,15 +77,17 @@ O usuário compra contas de **Summoners War** subprecificadas no Brasil (e futur
 
 ---
 
-## 5. Próximos Passos Planejados para Configurar no Notebook (Servidor 24/7)
-O objetivo do usuário é usar um **notebook parado na rede de casa** (IP residencial confiável para Facebook/WhatsApp, sem pagar VPS) rodando 100% em Python puro em segundo plano:
+## 5. Produção 24/7 no Notebook Dedicado (Ativo)
+O servidor 24/7 está rodando em produção no **Samsung Galaxy Book4 (`750XGK`)** na rede Wi-Fi local (IP `192.168.15.49`), com energia configurada para nunca suspender/hibernar na tomada, tampa fechada = nada a fazer e Proteção de Bateria (80%) ativada:
 
-1. **Inspecionar o ambiente do notebook** (SO Windows/Linux, RAM disponível, Python, Chrome e política de energia/não suspender ao fechar a tampa).
-2. **Instalar dependências e autenticar:** `pip install -r requirements.txt`, preencher `.env`, importar `dados/sw_mercado.db` (se copiado do PC principal) e rodar `Conectar_WhatsApp.bat` + `Conectar_Facebook.bat`.
-3. **Criar agendamento automático independente (Agendador de Tarefas / cron):**
-   - **WhatsApp:** `python sw_run.py --mode wpp --incremental` a cada **20–30 minutos** (tempo médio observado em rotina: ~37–43s).
-   - **Facebook:** `python sw_run.py --mode fb --incremental` a cada **1–2 horas** (em horários de pico ou 24/7).
-4. **Melhorias de alto impacto sugeridas para implementar na sequência:**
-   - Suporte a **múltiplos grupos no `sw_facebook.py`** (BR + grupos LATAM selecionados pelo usuário) + parser/conversão de moedas hispanas (`USD`, `MXN`, `COP`, `CLP`, `ARS`).
-   - Exibir referência direta de **margem vs. piso internacional (G2G/Eldorado)** nos cards do Discord e no `radar_sw.html`.
-   - *(Opcional)* Servidor HTTP local simples (`http://<IP-notebook>:8080/radar_sw.html`) para o usuário abrir o painel atualizado direto do PC principal ou celular na rede Wi-Fi de casa.
+1. **Agendador de Tarefas do Windows (execução oculta + rotação de logs em `dados/logs/`):**
+   - **`RadarSW_WhatsApp`:** a cada **20 min** (`:00`, `:20`, `:40`) — 4 grupos autorizados, fechamento automático de modais (`_dismiss_blocking_dialogs`), até 28 scrolls incrementais.
+   - **`RadarSW_Facebook`:** a cada **20 min** (`:10`, `:30`, `:50`, sempre 10 min de folga do WPP) — multi-grupos configuráveis via `fb_groups.json` (BR Principal + 3 grupos públicos LATAM ativos), ordenação forçada em **"Novos posts"**, janela off-screen com passos curtos (`650px`) para o feed virtualizado, e conversão de moedas LATAM (`MXN`, `COP`, `CLP`, `ARS`, `PEN`, `USD`).
+   - **`RadarSW_Web`:** `sw_web.py` na porta `8080` (`AtLogOn`, somente leitura com allowlist bloqueando `.env` e `dados/`):
+     - Painel: `http://192.168.15.49:8080/radar_sw.html`
+     - Excel: `http://192.168.15.49:8080/excel`
+     - Status: `http://192.168.15.49:8080/status`
+2. **Regras de Filtragem & Foco Atualizadas (`sw_db.py` / `sw_parser.py`):**
+   - **Desconsideradas (não catalogam nem notificam):** `0 LD`, `1 LD` (qualquer monstro) e `2 LDs` sem Lúcifer. Contas de `2 LDs` **só entram se tiverem Lúcifer**.
+   - **Foco Principal (`focus_5_8`, `@everyone`):** `5 LDs <= R$ 550`, `6 LDs <= R$ 950`, `7 LDs <= R$ 1.300`, `8+ LDs <= R$ 1.800` (além de *A combinar* para 6+ LDs ou 5 LDs com Tier S).
+   - **Margem G2G/Eldorado:** exibida diretamente nos cards do Discord (`💰 Revenda G2G (est.)`), na tabela de referência por LD e nas linhas do `radar_sw.html` (com abas **🆕 Mais Recentes**, **🎯 Foco 5–8+ LDs** e **📊 Todas as Contas**).

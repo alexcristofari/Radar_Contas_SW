@@ -6,14 +6,27 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+# Taxas aproximadas para conversão de moedas LATAM/USD -> BRL (editáveis conforme câmbio)
+FX_TO_BRL = {
+    "USD": 5.60,
+    "EUR": 6.10,
+    "MXN": 0.28,
+    "COP": 0.00135,
+    "CLP": 0.0058,
+    "ARS": 0.0050,
+    "PEN": 1.50,
+}
+
 BUY_ONLY_RE = re.compile(
-    r"^[\*\s•_-]*(?:compro|procuro|wanted|wtb|comprando\b|alguma\s+acc|algu[eé]m\s+(?:com\s+(?:acc|conta)|vendendo)|"
+    r"^[\*\s•_-]*(?:compro|procuro|busco|se\s+busca|wanted|wtb|lf\s+|looking\s+for|comprando\b|"
+    r"alguma\s+acc|algu[eé]m\s+(?:com\s+(?:acc|conta)|vendendo)|alguien\s+(?:vende|con\s+cuenta)|"
     r"cade\s|cad[eê]\s|c>\s+|vaga\s+dispon[ií]vel|vendid[ao]|sold\b|conta\s+\d+\s+vendida|\d+\s+fotos$|boa\s+noite|bom\s+dia|algu[eé]m\s+revendedor)",
     re.I,
 )
 URL_RE = re.compile(r"https?://\S+", re.I)
 SALE_SIGNAL_RE = re.compile(
-    r"(?:\bvendo\b|\bvalor\b|r\$|\+\s*mid|\blds?\b|\bnat\s*5\b|\bglobal\b|\beuropa\b|\basia\b|\bswift\b|\bvio\b|imgur\.com|photos\.app\.goo\.gl|\bconta\b|\bacc\b)",
+    r"(?:\bvendo\b|\bventa\b|\bvalor\b|\bprecio\b|r\$|\+\s*mid|\blds?\b|\blnds?\b|\bnat\s*5\b|\bglobal\b|\beuropa\b|\basia\b|"
+    r"\bswift\b|\bvio\b|\bmxn\b|\bcop\b|\bclp\b|\bars\b|\busd\b|\busdt\b|\bpaypal\b|\bbinance\b|imgur\.com|photos\.app\.goo\.gl|\bconta\b|\bcuenta\b|\bacc\b)",
     re.I,
 )
 SHORT_QUESTION_NOISE_RE = re.compile(r"^(?:dispon[ií]vel\??|quanto\??|troca\??|ainda\s+tem\??|up\b)$", re.I)
@@ -35,18 +48,32 @@ LD_LEXICON_RE = re.compile(
 )
 
 
+import sw_db
+
+
 def _clean_fb_ui(text: str, vendor: str) -> str:
     body = (text or "").strip()
     if vendor and body.startswith(vendor):
         body = body[len(vendor):].strip()
-    skip = {"seguir", "ver mais", "ver menos", "ver tradução", "ver original", "classifique esta tradução", "autor", "responder"}
+    skip = {
+        "seguir", "ver mais", "ver menos", "ver tradução", "ver original",
+        "classifique esta tradução", "autor", "responder", "facebook", "·",
+    }
+    rel_ts_re = re.compile(
+        r"^(?:\d+\s*(?:min|h|d),?\s*h[aá]\s+|(?:segunda|ter[çc]a|quarta|quinta|sexta|s[aá]bado|domingo),\s+\d+\s+de\s+)",
+        re.I,
+    )
     out = []
     for ln in body.splitlines():
-        st = ln.strip()
-        if st.lower() == "ver mais comentários":
+        st = ln.replace("\u034f", "").replace("\u200b", "").strip()
+        low = st.lower()
+        if low == "ver mais comentários" or low.startswith("comentar como "):
             break
-        if st.lower() not in skip:
-            out.append(ln)
+        if not st or low in skip or rel_ts_re.match(st):
+            continue
+        if len(st) == 1 and st.isalnum():
+            continue
+        out.append(st)
     return "\n".join(out).strip()
 
 
@@ -159,27 +186,79 @@ def _num_br(raw: str, kflag: bool = False) -> float | None:
         return None
 
 
-def parse_price_and_lang(chunk: str) -> tuple[float | None, str, bool]:
+def parse_price_and_lang(
+    chunk: str, region: str = "BR", default_currency: str = "BRL"
+) -> tuple[float | None, str, bool, str, str]:
+    """Retorna (preco_brl, obs_preco, is_foreign, idioma, moeda)."""
     low = chunk.lower()
+    is_latam = (region or "").upper() == "LATAM"
+
+    # 1. Moedas hispanas explícitas (MXN, COP, CLP, ARS, PEN) -> converte para BRL estimado
+    latam_specs = (
+        ("MXN", r"(?:\$?\s*([\d.,]+)\s*(k)?\s*(?:mxn|pesos?\s*mex(?:icanos?)?|mx)\b|\bmxn\s*\$?\s*([\d.,]+)\s*(k)?)"),
+        ("COP", r"(?:\$?\s*([\d.,]+)\s*(k)?\s*(?:cop|pesos?\s*col(?:ombianos?)?)\b|\bcop\s*\$?\s*([\d.,]+)\s*(k)?)"),
+        ("CLP", r"(?:\$?\s*([\d.,]+)\s*(k)?\s*(?:clp|pesos?\s*chil(?:enos?)?)\b|\bclp\s*\$?\s*([\d.,]+)\s*(k)?)"),
+        ("ARS", r"(?:\$?\s*([\d.,]+)\s*(k)?\s*(?:ars|pesos?\s*arg(?:entinos?)?)\b|\bars\s*\$?\s*([\d.,]+)\s*(k)?)"),
+        ("PEN", r"(?:(?:s/\s*([\d.,]+)\s*(k)?|([\d.,]+)\s*(k)?\s*(?:pen|soles?)\b))"),
+    )
+    for cur_code, pat in latam_specs:
+        m = re.search(pat, chunk, re.I)
+        if m:
+            raw_num = m.group(1) or (m.group(3) if m.lastindex and m.lastindex >= 3 else "")
+            kflag = m.group(2) or (m.group(4) if m.lastindex and m.lastindex >= 4 else "")
+            val = _num_br(raw_num or "", kflag=bool(kflag))
+            if val is not None and val > 0:
+                brl = round(val * FX_TO_BRL[cur_code])
+                if 20 <= brl <= 50000:
+                    orig_txt = f"{int(round(val)):,}".replace(",", ".")
+                    return float(brl), f"[LATAM] {orig_txt} {cur_code} (~R$ {brl})", False, "es", cur_code
+
+    # 2. Promoção explícita em R$ (BR)
     promo = re.search(r"(?:por(?:\s+apenas)?)\s*(?:R\$\s*)?([\d.,]+)", chunk, re.I)
-    if promo and ("usd" not in low and "$" not in low or "r$" in low):
+    if promo and not is_latam and ("usd" not in low and "$" not in low or "r$" in low):
         val = _num_br(promo.group(1))
         if val is not None and 15 <= val <= 100000:
-            return val, f"Promo (R$ {int(val)})", False
+            return val, f"Promo (R$ {int(val)})", False, "pt", "BRL"
 
-    has_eur = "€" in chunk
-    has_usd = bool(re.search(r"(?:\$\s*\d+|\d+\s*(?:u\.?s\.?d\.?|us\b|\$us|\$)|cheap\s+\d)", chunk, re.I)) and ("r$" not in low)
+    # 3. EUR / USD / USDT / Dólares
+    has_eur = "€" in chunk or bool(re.search(r"\b\d[\d.,]*\s*eur\b", low))
+    has_usd = bool(
+        re.search(r"(?:us\$\s*\d+|\$\s*\d+|\d+\s*(?:u\.?s\.?d\.?t?|us\b|\$us|\$|d[oó]lares?)|cheap\s+\d)", chunk, re.I)
+    ) and ("r$" not in low)
     if has_eur and "r$" not in low:
-        m = re.search(r"€\s*(\d[\d.,]*)", chunk)
-        return None, f"[DÓLAR / GRINGO] €{m.group(1) if m else ''}".strip(), True
+        m = re.search(r"€\s*(\d[\d.,]*)|(\d[\d.,]*)\s*eur\b", chunk, re.I)
+        val_txt = (m.group(1) or m.group(2)) if m else ""
+        val = _num_br(val_txt) if val_txt else None
+        if is_latam and val and 10 <= val <= 5000:
+            brl = round(val * FX_TO_BRL["EUR"])
+            return float(brl), f"[LATAM EUR] €{int(round(val))} (~R$ {brl})", False, "es", "EUR"
+        return None, f"[DÓLAR / GRINGO] €{val_txt}".strip(), True, "en", "EUR"
     if has_usd:
         m = (
-            re.search(r"(\d[\d.,]*)\s*(k)?\s*(?:u\.?s\.?d\.?|us\b|\$us|\$)", chunk, re.I)
-            or re.search(r"\$\s*(\d[\d.,]*)\s*(k)?", chunk)
+            re.search(r"(\d[\d.,]*)\s*(k)?\s*(?:u\.?s\.?d\.?t?|us\b|\$us|\$|d[oó]lares?)", chunk, re.I)
+            or re.search(r"(?:us)?\$\s*(\d[\d.,]*)\s*(k)?", chunk, re.I)
             or re.search(r"cheap\s+(\d[\d.,]*)", chunk, re.I)
         )
         val_txt = m.group(1) if m else ""
-        return None, f"[DÓLAR / GRINGO] US$ {val_txt}".strip(), True
+        kflag = m.group(2) if (m and m.lastindex and m.lastindex >= 2) else None
+        val = _num_br(val_txt, kflag=bool(kflag)) if val_txt else None
+        if is_latam and val and 10 <= val <= 5000:
+            brl = round(val * FX_TO_BRL["USD"])
+            return float(brl), f"[LATAM USD] US$ {int(round(val))} (~R$ {brl})", False, "es", "USD"
+        return None, f"[DÓLAR / GRINGO] US$ {val_txt}".strip(), True, "en", "USD"
+
+    # 4. Post em grupo LATAM com preço em moeda local implícita (ex: "precio 1200" em grupo MXN)
+    if is_latam and "r$" not in low:
+        m_es = re.search(r"(?:precio|valor|venta|pido|en)\s*:?\s*\$?\s*([\d.,]+)\s*(k)?", chunk, re.I)
+        if m_es:
+            val = _num_br(m_es.group(1), kflag=bool(m_es.group(2)))
+            cur = default_currency if default_currency in FX_TO_BRL else "USD"
+            if val is not None and val > 0:
+                brl = round(val * FX_TO_BRL[cur])
+                if 20 <= brl <= 50000:
+                    orig_txt = f"{int(round(val)):,}".replace(",", ".")
+                    return float(brl), f"[LATAM] {orig_txt} {cur} (~R$ {brl})", False, "es", cur
+        return None, "[LATAM] A combinar", False, "es", default_currency or "USD"
 
     has_br = bool(re.search(r"(?:\br\$|\bbrl\b|\+\s*mid\b|\bmid\s+incluso\b|\breais\b)", low))
     is_non_pt = (
@@ -187,13 +266,14 @@ def parse_price_and_lang(chunk: str) -> tuple[float | None, str, bool]:
         and not has_br
     )
     if is_non_pt:
-        return None, "[DÓLAR / GRINGO]", True
+        return None, "[DÓLAR / GRINGO]", True, "en", "USD"
 
     price_pats = (
         r"(?:R\$|BRL)\s*:?\s*\*?\s*([\d.,]+)\s*(k)?",
         r"([\d.,]+)\s*(k)?\s*(?:R\$|(?:BRL|reais)\b)",
         r"(?:VALOR|PRE[ÇC]O|VENDA|PEDINDO|INVESTIMENTO|APENAS)\s*:?\s*(?:DE\s*[\d.,]+\s*POR\s*)?([\d.,]+)\s*(k)?",
         r"(?:FA[ÇC]O|PASSO(?:\s+POR)?|PE[ÇC]O|NO\s+PIX(?:\s+POR)?|PIX|LEVA\s+POR|SAINDO\s+POR)\s*:?\s*(?:R\$\s*)?([\d.,]+)\s*(k)?",
+        r"([\d.,]+)\s*(k)?\s*(?:no\s+)?pix\b",
         r"([\d.,]+)\s*(k)?\s*(?:\+|,|mais)\s*(?:MID|MM)\b",
         r"(?:^|\n)\s*([\d.,]+)\s*(k)?\s*$",
     )
@@ -204,8 +284,8 @@ def parse_price_and_lang(chunk: str) -> tuple[float | None, str, bool]:
             kflag = m.group(2) if (m.lastindex and m.lastindex >= 2) else None
             val = _num_br(raw, kflag=bool(kflag))
             if val is not None and 15 <= val <= 100000:
-                return val, "", False
-    return None, "A combinar", False
+                return val, "", False, "pt", "BRL"
+    return None, "A combinar", False, "pt", "BRL"
 
 
 def parse_server(chunk: str) -> str:
@@ -221,9 +301,9 @@ def parse_server(chunk: str) -> str:
 
 def parse_qtd_lds(chunk: str) -> int | None:
     for idx, pat in enumerate((
-        r"(?:\+\s*)?(\d{1,2})\s*(?:NATURAIS\s+LDS?|NAT\s*5?\s*L&?D'?S?5?|LD\s*NAT\s*5|L&?D'?S?5?|DLs?|DL)\b",
-        r"\*\s*0?(\d{1,2})\s+Nat5\s+L&D",
-        r"Monstros\s+L&D\s*\((\d{1,2})\)",
+        r"(?:\+\s*)?(\d{1,2})\s*(?:NATURAIS\s+L&?N?DS?|NAT\s*5?\s*L&?N?D'?S?5?|LD\s*NAT\s*5|L&?N?D'?S?5?|LNDS?|DLs?|DL)\b",
+        r"\*\s*0?(\d{1,2})\s+Nat5\s+L&?N?D",
+        r"Monstros\s+L&?N?D\s*\((\d{1,2})\)",
     )):
         for m in re.finditer(pat, chunk, re.I):
             if idx == 0:
@@ -236,15 +316,23 @@ def parse_qtd_lds(chunk: str) -> int | None:
             if 0 <= v <= 40:
                 return v
     low = chunk.lower()
-    if "oito naturais lds" in low:
+    if "nove naturais lds" in low or re.search(r"\bnove\s+l&?n?ds?\b", low):
+        return 9
+    if "oito naturais lds" in low or re.search(r"\boito\s+l&?n?ds?\b", low):
         return 8
+    if re.search(r"\bsete\s+l&?n?ds?\b", low):
+        return 7
+    if re.search(r"\bseis\s+l&?n?ds?\b", low):
+        return 6
+    if re.search(r"\bcinco\s+l&?n?ds?\b", low):
+        return 5
     if "sem nat ld" in low or "sem ld" in low:
         return 0
     if "quad ld" in low or "quadra ld" in low:
         return 4
     if "triple ld" in low or "triplo ld" in low:
         return 3
-    if re.search(r"\b(?:dual|double)\s+l&?d\b", low) or "2 ld cada" in low or "dupla de ld5" in low:
+    if re.search(r"\b(?:dual|double)\s+l&?n?d\b", low) or "2 ld cada" in low or "dupla de ld5" in low:
         return 2
     return None
 
@@ -309,24 +397,31 @@ def normalize_records_with_quarantine(
         ext_links = item.get("links_extras") or item.get("external_links") or []
         base_link = (item.get("link_post") or "").strip()
         origem = item.get("origem") or ("Facebook" if is_fb else "WhatsApp")
+        region = str(item.get("region") or ("LATAM" if "latam" in origem.lower() else "BR")).upper()
+        def_cur = str(item.get("default_currency") or ("BRL" if region == "BR" else "USD")).upper()
 
         for ch in split_offers(text, is_fb=is_fb, vendor=vendedor):
             low = ch.lower().strip()
             if not low or len(low) < 12 or BUY_ONLY_RE.match(low) or "algum revendedor" in low:
                 continue
-            if re.match(r"^(?:troco|trocando)\b", low) and not re.search(r"(?:vendo|valor|r\$|\+\s*mid|aceito\s+ofertas\s+pra\s+venda)", low):
+            if re.match(r"^(?:troco|trocando|cambio|intercambio)\b", low) and not re.search(
+                r"(?:vendo|venta|valor|precio|r\$|\+\s*mid|\bpix\b|\bpasso\b|\bfa[cç]o\b|\breais\b|\bmxn\b|\bcop\b|\bclp\b|\bars\b|\busd\b|aceito\s+ofertas?\s+pra\s+venda)",
+                low,
+            ):
                 continue
 
             urls = URL_RE.findall(ch)
             album = next((u for u in urls if "imgur.com" in u.lower() or "photos." in u.lower()), "")
-            if not album and len(ext_links) == 1:
-                album = ext_links[0]
+            if not album and ext_links:
+                album = next((u for u in ext_links if "imgur.com" in u.lower() or "photos." in u.lower()), "")
+                if not album and len(ext_links) == 1:
+                    album = ext_links[0]
 
-            preco_brl, obs, foreign = parse_price_and_lang(ch)
+            preco_brl, obs, foreign, idioma, moeda = parse_price_and_lang(ch, region=region, default_currency=def_cur)
             qtd_lds = parse_qtd_lds(ch)
             lds_text = extract_lds(ch, qtd_lds)
             has_open_plus = bool(
-                re.search(r"(?:\+\s*friends?|\band\s+friends?|\be\s+companhia|\be\s+amigos|\+\s*etc\b|\+\s*(?:\d+\s+)?lds?\b)", ch, re.I)
+                re.search(r"(?:\+\s*friends?|\band\s+friends?|\be\s+companhia|\be\s+amigos|\+\s*etc\b|\+\s*(?:\d+\s+)?l&?n?ds?\b)", ch, re.I)
             )
             if qtd_lds is None and not has_open_plus:
                 clean_lds = re.split(r"(?:r\$|\+\s*mid|\bj1\b)", lds_text, flags=re.I)[0]
@@ -334,11 +429,16 @@ def normalize_records_with_quarantine(
                     m_plus = [x.strip() for x in re.split(r"\s*(?:[+,/]|\be\b)\s*", clean_lds) if x.strip() and "ver album" not in x.lower()]
                     if 1 <= len(m_plus) <= 16 and LD_LEXICON_RE.search(clean_lds):
                         qtd_lds = len(m_plus)
-                elif LD_LEXICON_RE.search(ch) and re.search(r"\bld\b", low):
+                elif LD_LEXICON_RE.search(ch) and re.search(r"\bl&?n?d\b", low):
                     # Contagem simples por menção explícita de 1 LD (ex: "Ld giana", "ld besouro dark")
                     matches = set(m.group(0).lower() for m in LD_LEXICON_RE.finditer(clean_lds))
                     if len(matches) == 1:
                         qtd_lds = 1
+
+            # Regra do usuário: desconsiderar 0/1 LD e 2 LDs sem Lúcifer
+            has_luci = bool(sw_db.LUCIFER_FALLBACK_RE.search(sw_db.strip_accents(ch).lower()))
+            if not sw_db.is_eligible_account(qtd_lds, has_luci, None, ch):
+                continue
 
             if qtd_lds is None and preco_brl is None and not album and not foreign:
                 stripped = ch.strip()
@@ -376,8 +476,8 @@ def normalize_records_with_quarantine(
                 "preco_brl": preco_brl,
                 "mid_incluso": bool(re.search(r"mid\s+incluso", low)),
                 "obs_preco": obs,
-                "idioma": "en" if foreign else "pt",
-                "moeda": "USD" if foreign else "BRL",
+                "idioma": idioma,
+                "moeda": moeda,
                 "swift_max": swift_max,
                 "runas_speed": runas_spd,
                 "pvp_extras": pvp_str,

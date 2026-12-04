@@ -55,8 +55,8 @@ FONT_LINK = Font(color="0563C1", underline="single")
 
 PRIORITY_LABELS = {
     1: "1A - 👑 JACKPOT LÚCIFER (3+)",
-    2: "1B - 🔥 DUO PREMIUM (2 LDs)",
-    3: "1C - 💎 ALVO / PECHINCHA",
+    2: "1B - 🎯 FOCO 5–8+ LDs",
+    3: "1C - 🔥 DUO LÚCIFER / ALVO",
     4: "2 - 🟢 NORMAL (R$)",
     5: "3 - ⚪ GRINGO / USD",
 }
@@ -67,9 +67,9 @@ def _row_rank(row, is_bargain: bool = False) -> int:
     tier = sw_db.evaluate_alert(dict(row), is_bargain=is_bargain)["tier"]
     if tier == "jackpot":
         return 1
-    if tier == "duo_premium":
+    if tier == "focus_5_8":
         return 2
-    if tier in ("target", "bargain", "drop"):
+    if tier in ("duo_premium", "target", "bargain", "drop"):
         return 3
     if tier in ("lucifer_usd", "foreign"):
         return 5
@@ -111,7 +111,7 @@ def export_workbook(conn, output_path: Path) -> None:
     _style_header(ws_contas, CONTAS_HEADERS, CONTAS_WIDTHS)
 
     summary_rows, evals = sw_db.compute_market_stats(conn)
-    anuncios = conn.execute("SELECT * FROM anuncios").fetchall()
+    anuncios = conn.execute("SELECT * FROM anuncios WHERE status='ativo'").fetchall()
     decorated = []
     for row in anuncios:
         _, is_bargain = evals.get(row["id"], ("", False))

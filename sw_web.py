@@ -37,7 +37,8 @@ def _read_status() -> dict:
             tables = {r[0] for r in cur.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
             for cand in ("anuncios", "accounts", "contas"):
                 if cand in tables:
-                    info["total_contas"] = cur.execute(f"SELECT COUNT(*) FROM {cand}").fetchone()[0]
+                    q = f"SELECT COUNT(*) FROM {cand} WHERE status='ativo'" if cand == "anuncios" else f"SELECT COUNT(*) FROM {cand}"
+                    info["total_contas"] = cur.execute(q).fetchone()[0]
                     break
             if "radar_meta" in tables:
                 cols = [r[1] for r in cur.execute("PRAGMA table_info(radar_meta)").fetchall()]

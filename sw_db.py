@@ -500,7 +500,16 @@ def list_tiers(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute("SELECT ld_canonico, tier, aliases FROM tier_lds ORDER BY peso DESC, ld_canonico ASC").fetchall()
 
 
+def row_is_latam(row: dict) -> bool:
+    moeda = str(row.get("moeda") or "").strip().upper()
+    obs = str(row.get("obs_preco") or "").upper()
+    orig = str(row.get("origens") or row.get("origem") or "").upper()
+    return moeda in ("MXN", "COP", "CLP", "ARS", "PEN") or "[LATAM" in obs or "LATAM" in orig
+
+
 def row_is_foreign(row: dict) -> bool:
+    if row_is_latam(row):
+        return False
     moeda = str(row.get("moeda") or "").strip().upper()
     idioma = str(row.get("idioma") or "").strip().lower()
     if moeda and moeda != "BRL":
@@ -508,6 +517,72 @@ def row_is_foreign(row: dict) -> bool:
     if idioma and not idioma.startswith("pt"):
         return True
     return row.get("preco_brl") is None and "[DÓLAR / GRINGO]" in str(row.get("obs_preco") or "").upper()
+
+
+USD_TO_BRL = 5.60
+G2G_NET_FACTOR = 0.88  # líquido aproximado após taxas G2G / Eldorado (~12%)
+G2G_FLOOR_USD = {
+    4: (41, 68),
+    5: (75, 127),
+    6: (185, 259),
+    7: (260, 360),
+    8: (350, 500),  # 8+ LDs
+}
+
+
+def g2g_floor_for_lds(qtd_lds: int | None) -> tuple[int, int] | None:
+    if qtd_lds is None or qtd_lds < 4:
+        return None
+    return G2G_FLOOR_USD.get(min(int(qtd_lds), 8))
+
+
+def estimate_resale_margin(row: dict) -> dict | None:
+    """Estima piso de revenda G2G/Eldorado (USD -> líquido BRL) e margem vs preço de compra."""
+    qtd = to_int(row.get("qtd_lds"))
+    pair = g2g_floor_for_lds(qtd)
+    if not pair:
+        return None
+    floor_usd, ceil_usd = pair
+    net_min = round(floor_usd * G2G_NET_FACTOR * USD_TO_BRL)
+    net_max = round(ceil_usd * G2G_NET_FACTOR * USD_TO_BRL)
+    p_now = to_num(row.get("preco_brl"))
+    fmt_r = lambda v: f"R$ {int(round(v)):,}".replace(",", ".")
+    if p_now is not None and p_now > 0:
+        profit_min = round(net_min - p_now)
+        profit_max = round(net_max - p_now)
+        roi_min = round((profit_min / p_now) * 100)
+        if profit_min >= 80:
+            short = f"💰 +{fmt_r(profit_min)} (+{roi_min}%)"
+        elif profit_max >= 80:
+            short = f"⚖️ Até +{fmt_r(profit_max)}"
+        else:
+            short = f"G2G US$ {floor_usd}–{ceil_usd}"
+        discord_txt = (
+            f"Piso **US$ {floor_usd}–{ceil_usd}** (~{fmt_r(net_min)}–{fmt_r(net_max)} líq.)\n"
+            f"Margem est.: **{('+' if profit_min >= 0 else '')}{fmt_r(profit_min)}** ({('+' if roi_min >= 0 else '')}{roi_min}% ROI conservador)"
+        )
+        return {
+            "floor_usd": floor_usd,
+            "ceil_usd": ceil_usd,
+            "net_brl_min": net_min,
+            "net_brl_max": net_max,
+            "profit_min": profit_min,
+            "profit_max": profit_max,
+            "roi_min": roi_min,
+            "short": short,
+            "discord_txt": discord_txt,
+        }
+    return {
+        "floor_usd": floor_usd,
+        "ceil_usd": ceil_usd,
+        "net_brl_min": net_min,
+        "net_brl_max": net_max,
+        "profit_min": None,
+        "profit_max": None,
+        "roi_min": None,
+        "short": f"G2G US$ {floor_usd}–{ceil_usd}",
+        "discord_txt": f"Piso **US$ {floor_usd}–{ceil_usd}** (~{fmt_r(net_min)}–{fmt_r(net_max)} líq.)",
+    }
 
 
 def _parse_canon_lds(raw_canon) -> list[str]:
@@ -523,8 +598,60 @@ def _parse_canon_lds(raw_canon) -> list[str]:
     return []
 
 
+OPEN_PLUS_RE = re.compile(
+    r"(?:\+\s*friends?|\band\s+friends?|\be\s+companhia|\be\s+amigos|\+\s*etc\b|\+\s*(?:\d+\s+)?l&?n?ds?\b)",
+    re.I,
+)
+
+# Parâmetro principal de caça: contas de 5, 6, 7, 8+ LDs (tetos de alerta @everyone em R$)
+FOCUS_5_8_MAX_BRL = {
+    5: 550,
+    6: 950,
+    7: 1300,
+    8: 1800,  # vale para 8+ LDs
+}
+
+
+def is_eligible_account(
+    qtd_lds: int | None,
+    has_lucifer: bool,
+    canon_lds: list[str] | None = None,
+    lds_texto: str = "",
+) -> bool:
+    """Regra de elegibilidade: ignora 0 LD, 1 LD e 2 LDs sem Lúcifer."""
+    if qtd_lds is not None:
+        if qtd_lds <= 1:
+            return False
+        if qtd_lds == 2:
+            return bool(has_lucifer)
+        return True
+    # Quando qtd_lds não foi informado explicitamente:
+    if has_lucifer:
+        return True
+    if OPEN_PLUS_RE.search(lds_texto or ""):
+        return True
+    n_canon = len(canon_lds or [])
+    if n_canon in (1, 2):
+        return False
+    return True
+
+
+def archive_ineligible_accounts(conn: sqlite3.Connection) -> int:
+    """Marca como 'ignorado' contas antigas fora da regra (0/1 LD ou 2 LDs sem Lúcifer)."""
+    rows = conn.execute("SELECT id, qtd_lds, tem_lucifer, lds_canonicos, lds_texto FROM anuncios WHERE status='ativo'").fetchall()
+    ignored = 0
+    for r in rows:
+        canon = _parse_canon_lds(r["lds_canonicos"])
+        if not is_eligible_account(to_int(r["qtd_lds"]), bool(r["tem_lucifer"]), canon, r["lds_texto"] or ""):
+            conn.execute("UPDATE anuncios SET status='ignorado', discord_notificado=1 WHERE id=?", (r["id"],))
+            ignored += 1
+    if ignored:
+        conn.commit()
+    return ignored
+
+
 def evaluate_alert(row: dict, is_bargain: bool = False) -> dict:
-    """Classifica prioridade e alerta (@everyone ou silencioso) segundo o range de compra do usuário."""
+    """Classifica prioridade e alerta (@everyone ou silencioso) segundo o foco de compra (5-8+ LDs)."""
     foreign = row_is_foreign(row)
     p_now = to_num(row.get("preco_brl"))
     p_ini = to_num(row.get("preco_inicial_brl"))
@@ -546,39 +673,45 @@ def evaluate_alert(row: dict, is_bargain: bool = False) -> dict:
             "rank": 7 if luci else 8,
         }
 
-    # Conta com apenas 1 LD (mesmo Lúcifer) nunca dá @everyone pela margem baixa no PlayerAuctions
-    if eff_lds == 1:
-        if is_drop:
-            return {"urgent": False, "mention": "", "tier": "drop_silent", "rank": 5}
-        if swift_max is not None and swift_max >= 225:
-            return {"urgent": False, "mention": "", "tier": "swift", "rank": 5}
+    # Contas fora do filtro (<= 1 LD ou 2 LDs sem Lúcifer) nunca disparam alerta urgente
+    if not is_eligible_account(qtd_lds, luci, canon_lds, str(row.get("lds_texto") or "")):
         return {"urgent": False, "mention": "", "tier": "normal", "rank": 6}
 
-    # Tier 0: Jackpot Lúcifer + 3+ LDs (até R$ 2.000)
+    # Tier 0: Jackpot Lúcifer + 3+ LDs (até R$ 2.000 ou A combinar)
     if luci and eff_lds >= 3 and (p_now is None or p_now <= 2000):
         mention = "@everyone 👑🔥 JACKPOT LÚCIFER BAIXOU DE PREÇO!" if is_drop else "@everyone 👑🔥 JACKPOT: LÚCIFER + 3+ LDs!"
         return {"urgent": True, "mention": mention, "tier": "jackpot", "rank": 1}
 
-    # Tier 1: Duo Premium (2 LDs com Lúcifer OU 2x Tier S/S+)
-    if eff_lds == 2 and (p_now is None or p_now <= 1000) and (luci or qtd_tier_s >= 2):
+    # Tier 1 (FOCO PRINCIPAL): Contas de 5, 6, 7, 8+ LDs dentro do range de caça
+    if eff_lds >= 5:
+        cap = FOCUS_5_8_MAX_BRL.get(min(eff_lds, 8), 1800)
+        if p_now is not None and p_now <= cap:
+            ld_tag = f"{eff_lds} LDs"
+            mention = f"@everyone 🎯🔥 FOCO {ld_tag} BAIXOU DE PREÇO!" if is_drop else f"@everyone 🎯 FOCO {ld_tag} NO RANGE!"
+            return {"urgent": True, "mention": mention, "tier": "focus_5_8", "rank": 2}
+        if p_now is None and (eff_lds >= 6 or qtd_tier_s >= 1):
+            return {
+                "urgent": True,
+                "mention": f"@everyone 🎯 FOCO {eff_lds} LDs (A COMBINAR)!",
+                "tier": "focus_5_8",
+                "rank": 2,
+            }
+
+    # Tier 2: Duo Lúcifer (2 LDs com Lúcifer até R$ 1.000 ou A combinar)
+    if eff_lds == 2 and luci and (p_now is None or p_now <= 1000):
         return {
             "urgent": True,
-            "mention": "@everyone 🔥 DUO PREMIUM (LÚCIFER / 2x TIER S)!",
+            "mention": "@everyone 🔥 DUO LÚCIFER (2 LDs)!",
             "tier": "duo_premium",
-            "rank": 2,
+            "rank": 3,
         }
 
-    # Tier 2: Alvo direto no range de compra (<= R$ 1.000)
+    # Tier 3: Alvo secundário (3-4 LDs muito baratas)
     in_target = (
         p_now is not None
-        and p_now <= 1000
-        and eff_lds >= 3
         and (
             (eff_lds == 3 and (p_now <= 200 or (p_now <= 250 and qtd_tier_s >= 1)))
             or (eff_lds == 4 and (p_now <= 300 or (p_now <= 350 and qtd_tier_s >= 1)))
-            or (eff_lds == 5 and p_now <= 400)
-            or (eff_lds == 6 and p_now <= 900)
-            or (eff_lds >= 7 and p_now <= 1000)
         )
     )
     if in_target:
@@ -586,15 +719,12 @@ def evaluate_alert(row: dict, is_bargain: bool = False) -> dict:
             "urgent": True,
             "mention": "@everyone 💎 ALVO DE COMPRA NO RANGE!",
             "tier": "target",
-            "rank": 3,
+            "rank": 4,
         }
 
-    # Tiers 3 & 4: Pechincha estatística ou queda >=15% dentro do range elegível (<= R$ 1.000)
-    eligible_price_alert = (
-        p_now is not None
-        and p_now <= 1000
-        and (eff_lds >= 3 or (eff_lds == 2 and (luci or qtd_tier_s >= 2)))
-    )
+    # Tier 4: Pechincha estatística ou queda >=15% dentro do teto elegível
+    price_cap = 2000 if eff_lds >= 5 else 1000
+    eligible_price_alert = p_now is not None and p_now <= price_cap and (eff_lds >= 3 or (eff_lds == 2 and luci))
     if is_bargain and eligible_price_alert:
         return {
             "urgent": True,
@@ -705,10 +835,12 @@ def compute_market_detailed(conn: sqlite3.Connection) -> dict:
         media_limpa, outliers_rem = _clean_mean(svals)
         r_ld_vals = [p / q for p, q in pairs if q >= 1]
         r_por_ld_p50 = round(statistics.median(r_ld_vals)) if r_ld_vals else None
+        ld_sort = 10 if ld_label == "10+" else int(ld_label)
+        g2g = g2g_floor_for_lds(ld_sort)
         ld_table.append({
             "servidor": srv_key,
             "ld_label": ld_label,
-            "ld_sort": 10 if ld_label == "10+" else int(ld_label),
+            "ld_sort": ld_sort,
             "amostras": len(svals),
             "min": round(svals[0]),
             "p25": round(_percentile(svals, 0.25)),
@@ -717,6 +849,8 @@ def compute_market_detailed(conn: sqlite3.Connection) -> dict:
             "outliers_removidos": outliers_rem,
             "max": round(svals[-1]),
             "r_por_ld_p50": r_por_ld_p50,
+            "g2g_usd": f"US$ {g2g[0]}–{g2g[1]}" if g2g else "—",
+            "g2g_net_brl": round(g2g[0] * G2G_NET_FACTOR * USD_TO_BRL) if g2g else None,
         })
 
     evals: dict[int, tuple[str, bool]] = {}
@@ -804,6 +938,8 @@ def upsert_posts(conn: sqlite3.Connection, posts: list[dict], default_origem: st
 
         canon_lds = extract_canonical_lds(lds_texto, patterns)
         tier_max, qtd_tier_s, has_luci = evaluate_lds_meta(canon_lds, lds_texto, qtd_lds, tier_map)
+        if not is_eligible_account(qtd_lds, has_luci, canon_lds, lds_texto):
+            continue
         if has_luci and foreign and "[DÓLAR / GRINGO]" not in obs_preco.upper():
             obs_preco = f"[DÓLAR / GRINGO] {obs_preco}".strip()
 
@@ -912,7 +1048,7 @@ def upsert_posts(conn: sqlite3.Connection, posts: list[dict], default_origem: st
             else:
                 new_bargains.append(rec)
 
-    total = conn.execute("SELECT COUNT(*) FROM anuncios").fetchone()[0]
+    total = conn.execute("SELECT COUNT(*) FROM anuncios WHERE status='ativo'").fetchone()[0]
     return {
         "added": added,
         "merged": merged,
@@ -1014,10 +1150,31 @@ def set_meta(conn: sqlite3.Connection, chave: str, valor: str) -> None:
 def get_known_fb_links(conn: sqlite3.Connection, limit: int = 300) -> set[str]:
     """Retorna URLs normalizadas de posts recentes do Facebook para parada antecipada."""
     rows = conn.execute(
-        "SELECT link_post FROM anuncios WHERE origens LIKE '%Facebook%' AND link_post LIKE '%facebook.com%' ORDER BY id DESC LIMIT ?",
+        "SELECT link_post, album_url FROM anuncios WHERE origens LIKE '%Facebook%' ORDER BY id DESC LIMIT ?",
         (limit,),
     ).fetchall()
-    return {normalize_url(r["link_post"]) for r in rows if normalize_url(r["link_post"])}
+    out: set[str] = set()
+    for r in rows:
+        for u in (r["link_post"], r["album_url"]):
+            nu = normalize_url(u)
+            if nu:
+                out.add(nu)
+    return out
+
+
+def get_known_fb_signatures(conn: sqlite3.Connection, limit: int = 250) -> set[str]:
+    """Retorna assinaturas (vendedor|prefixo_lds) de posts recentes do Facebook para parada incremental sem permalink."""
+    rows = conn.execute(
+        "SELECT vendedor_principal, lds_texto FROM anuncios WHERE origens LIKE '%Facebook%' ORDER BY id DESC LIMIT ?",
+        (limit,),
+    ).fetchall()
+    sigs: set[str] = set()
+    for r in rows:
+        v = strip_accents(r["vendedor_principal"] or "").lower().strip()
+        t = re.sub(r"\s+", " ", strip_accents(r["lds_texto"] or "").lower()).strip()[:48]
+        if v and v != "facebook" and len(t) >= 12:
+            sigs.add(f"{v}|{t}")
+    return sigs
 
 
 def upsert_quarentena(conn: sqlite3.Connection, items: list[dict]) -> int:

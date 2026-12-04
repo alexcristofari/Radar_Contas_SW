@@ -43,6 +43,7 @@ def load_webhook_url(env_path: Path) -> str:
 
 TIER_COLORS = {
     "jackpot": COLOR_LUCIFER_BR,
+    "focus_5_8": 0xE05297,
     "duo_premium": COLOR_LUCIFER_USD,
     "lucifer_usd": COLOR_LUCIFER_USD,
     "target": COLOR_BARGAIN,
@@ -85,6 +86,7 @@ def build_embed(row: dict) -> tuple[dict, str, int]:
 
     prefix = (
         "👑 " if tier == "jackpot"
+        else "🎯 " if tier == "focus_5_8"
         else "🔥 " if tier == "duo_premium"
         else "💎 " if tier in ("target", "bargain")
         else "📉 " if tier in ("drop", "drop_silent")
@@ -106,6 +108,9 @@ def build_embed(row: dict) -> tuple[dict, str, int]:
         {"name": "vs. Mercado", "value": _clip(row.get("vs_mercado") or "—"), "inline": True},
         {"name": "Runas / Swift", "value": _clip(runas_val), "inline": True},
     ]
+    g2g = sw_db.estimate_resale_margin(row)
+    if g2g:
+        fields.append({"name": "💰 Revenda G2G (est.)", "value": _clip(g2g["discord_txt"]), "inline": False})
     if row.get("pvp_extras"):
         fields.append({"name": "PvP / Extras", "value": _clip(row["pvp_extras"]), "inline": False})
     fields.append({

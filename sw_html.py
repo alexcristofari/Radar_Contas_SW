@@ -12,8 +12,9 @@ DEFAULT_DB = BASE_DIR / "dados" / "sw_mercado.db"
 DEFAULT_HTML = BASE_DIR / "radar_sw.html"
 
 TIER_BADGE = {
-    "jackpot": "Jackpot",
-    "duo_premium": "Duo S+",
+    "jackpot": "👑 Jackpot",
+    "focus_5_8": "🎯 Foco 5–8+",
+    "duo_premium": "🔥 Duo Lúcifer",
     "target": "No Range",
     "bargain": "Pechincha",
     "drop": "Queda",
@@ -148,10 +149,33 @@ HTML_TEMPLATE = """<!doctype html>
     font-weight: 600; white-space: nowrap; background: var(--surface-2); border: 1px solid var(--border);
   }
   .b-jackpot { background: rgba(252, 211, 77, 0.14); border-color: rgba(252, 211, 77, 0.55); color: var(--gold); }
-  .b-duo { background: rgba(224, 82, 151, 0.18); border-color: rgba(224, 82, 151, 0.55); color: var(--mb-100); }
+  .b-focus { background: rgba(224, 82, 151, 0.22); border-color: rgba(255, 194, 224, 0.65); color: #FFD6EC; }
+  .b-duo { background: rgba(224, 82, 151, 0.16); border-color: rgba(224, 82, 151, 0.50); color: var(--mb-100); }
   .b-target, .b-bargain, .b-drop { background: rgba(52, 211, 153, 0.14); border-color: rgba(52, 211, 153, 0.48); color: var(--green); }
   .b-swift { background: rgba(125, 211, 252, 0.14); border-color: rgba(125, 211, 252, 0.45); color: var(--blue); }
   .b-foreign { color: var(--muted); }
+  .b-new {
+    display: inline-block; margin-left: 4px; padding: 1px 5px; border-radius: 4px;
+    background: rgba(52, 211, 153, 0.20); border: 1px solid rgba(52, 211, 153, 0.55);
+    color: var(--green); font-size: 9.5px; font-weight: 700; vertical-align: middle;
+  }
+  .view-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .view-tab {
+    background: var(--surface-2); border: 1px solid var(--border); color: var(--muted);
+    padding: 6px 14px; border-radius: 9px; cursor: pointer; font-size: 12.5px; font-weight: 600;
+    transition: border-color .12s, color .12s, background .12s;
+  }
+  .view-tab:hover { border-color: var(--mb-75); color: var(--text); }
+  .view-tab.active {
+    background: linear-gradient(135deg, var(--mb-50) 0%, var(--mb-75) 100%);
+    border-color: transparent; color: #fff;
+  }
+  .recent-bar {
+    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+    margin-bottom: 8px; padding: 6px 8px; border-radius: 8px;
+    background: rgba(123, 44, 191, 0.12); border: 1px solid var(--border);
+  }
+  .ld-focus-row { background: rgba(224, 82, 151, 0.08); }
 
   .ld-pill {
     display: inline-block; background: rgba(123, 44, 191, 0.28); border: 1px solid rgba(199, 146, 234, 0.35);
@@ -200,7 +224,7 @@ HTML_TEMPLATE = """<!doctype html>
           <tr>
             <th>Qtd LDs</th><th class="num">Amostras</th><th class="num">Mínimo</th>
             <th class="num">P25 (Barato)</th><th class="num">Mediana (P50)</th><th class="num" title="Média sem valores extremos (filtro IQR)">Média Limpa</th>
-            <th class="num">R$/LD (P50)</th><th class="num">Máximo</th>
+            <th class="num">R$/LD (P50)</th><th class="num" title="Piso de revenda internacional G2G/Eldorado">Piso G2G (US$)</th><th class="num">Máximo</th>
           </tr>
         </thead>
         <tbody id="ld-body"></tbody>
@@ -209,18 +233,30 @@ HTML_TEMPLATE = """<!doctype html>
   </section>
 
   <section>
+    <div class="view-tabs" id="view-tabs">
+      <button class="view-tab active" data-view="recent" type="button">🆕 Mais Recentes (<span id="tab-recent-cnt">0</span>)</button>
+      <button class="view-tab" data-view="focus" type="button">🎯 Foco 5–8+ LDs (<span id="tab-focus-cnt">0</span>)</button>
+      <button class="view-tab" data-view="all" type="button">📊 Todas as Contas (<span id="tab-all-cnt">0</span>)</button>
+    </div>
     <div class="sec-head">
-      <h2 class="sec-title">Contas (<span id="shown-count">0</span>)</h2>
+      <h2 class="sec-title"><span id="view-heading">Contas Mais Recentes Adicionadas</span> (<span id="shown-count">0</span>)</h2>
       <button class="pill" id="btn-reset" type="button">Limpar filtros</button>
+    </div>
+    <div class="recent-bar" id="recent-bar">
+      <span class="muted" style="font-weight:600">Adicionadas em:</span>
+      <button class="pill active" data-window="all" type="button">Todas (por chegada)</button>
+      <button class="pill" data-window="6" type="button">Últimas 6h</button>
+      <button class="pill" data-window="24" type="button">Últimas 24h</button>
+      <button class="pill" data-window="48" type="button">Últimas 48h</button>
     </div>
     <div class="controls">
       <input id="q" type="search" placeholder="Buscar LD (Lucifer, Nephthys...), vendedor, grupo ou PvP...">
       <select id="sort">
+        <option value="recent">Ordenar: Mais Recentes (Adicionadas)</option>
         <option value="pct">Ordenar: Melhor % vs. Mediana</option>
-        <option value="prio">Ordenar: Prioridade (Jackpot / Alvos)</option>
+        <option value="prio">Ordenar: Prioridade (Jackpot / Foco 5–8+)</option>
         <option value="price_asc">Ordenar: Menor Preço (R$)</option>
         <option value="rld_asc">Ordenar: Menor R$/LD</option>
-        <option value="recent">Ordenar: Mais Recentes</option>
         <option value="lds_desc">Ordenar: Maior Qtd LDs</option>
       </select>
       <select id="f-srv">
@@ -232,40 +268,47 @@ HTML_TEMPLATE = """<!doctype html>
       </select>
       <select id="f-lds">
         <option value="">Qtd LDs: Todas</option>
-        <option value="1">1 LD</option><option value="2">2 LDs</option><option value="3">3 LDs</option>
-        <option value="4">4 LDs</option><option value="5">5 LDs</option><option value="6">6 LDs</option>
-        <option value="7+">7+ LDs</option>
+        <option value="5+">🎯 5–8+ LDs (Foco)</option>
+        <option value="2">2 LDs (Lúcifer)</option>
+        <option value="3">3 LDs</option>
+        <option value="4">4 LDs</option>
+        <option value="5">5 LDs</option>
+        <option value="6">6 LDs</option>
+        <option value="7">7 LDs</option>
+        <option value="8+">8+ LDs</option>
       </select>
       <select id="f-orig">
         <option value="">Origem: Todas</option>
-        <option value="Facebook">Facebook</option>
+        <option value="Facebook">Facebook (Todos)</option>
+        <option value="LATAM">Facebook (LATAM)</option>
         <option value="WhatsApp">WhatsApp</option>
       </select>
     </div>
     <div class="toggles" id="toggles">
+      <button class="pill" data-k="focus58" type="button">🎯 Foco 5–8+ LDs</button>
       <button class="pill" data-k="urgent" type="button">Só Alvos / Jackpot</button>
       <button class="pill" data-k="lucifer" type="button">Com Lúcifer</button>
       <button class="pill" data-k="below" type="button">Abaixo da Mediana</button>
-      <button class="pill" data-k="p500" type="button">Até R$ 500</button>
       <button class="pill" data-k="p1000" type="button">Até R$ 1.000</button>
+      <button class="pill" data-k="p1500" type="button">Até R$ 1.500</button>
       <button class="pill" data-k="no_foreign" type="button">Ocultar Gringas (USD)</button>
     </div>
     <div class="acc-wrap">
       <table class="acc-table">
         <colgroup>
-          <col style="width:94px">
+          <col style="width:106px">
           <col style="width:60px">
-          <col style="width:28%">
+          <col style="width:27%">
           <col style="width:104px">
-          <col style="width:124px">
-          <col style="width:17%">
+          <col style="width:120px">
+          <col style="width:16%">
           <col style="width:14%">
-          <col style="width:76px">
+          <col style="width:106px">
         </colgroup>
         <thead>
           <tr>
             <th>Status</th><th>Srv</th><th>LDs</th><th class="num">Preço</th>
-            <th>vs. Mercado</th><th>Swift / Runas</th><th>Vendedor / Origem</th><th>Post</th>
+            <th>vs. Mercado</th><th>Swift / Runas</th><th>Vendedor / Origem</th><th>Adicionada / Post</th>
           </tr>
         </thead>
         <tbody id="acc-body"></tbody>
@@ -310,17 +353,25 @@ const shortOrigin = o => String(o || "")
   .replace(/WhatsApp \\(Trocas\\/Vendas SW SHOP - 2\\)/g, "WPP SW Shop")
   .replace(/WhatsApp \\(MERCADO SWBR\\)/g, "WPP Mercado");
 
-const state = { srvTab: "Global", ldCollapsed: false, qCollapsed: true, q: "", sort: "pct", srv: "", lds: "", orig: "", urgent: false, lucifer: false, below: false, p500: false, p1000: false, no_foreign: false };
+const state = {
+  view: "recent", recentWindow: "all",
+  srvTab: "Global", ldCollapsed: false, qCollapsed: true,
+  q: "", sort: "recent", srv: "", lds: "", orig: "",
+  focus58: false, urgent: false, lucifer: false, below: false, p1000: false, p1500: false, no_foreign: false
+};
 
 function renderHeader() {
   document.getElementById("gen-at").textContent = DATA.generated_at;
   const k = DATA.kpis;
   document.getElementById("kpis").innerHTML = [
-    `<div class="kpi"><strong>${k.total}</strong> contas</div>`,
-    `<div class="kpi"><strong>${k.brl_priced}</strong> em R$</div>`,
-    `<div class="kpi"><strong style="color:var(--gold)">${k.urgent}</strong> alvos / jackpots</div>`,
-    `<div class="kpi"><strong style="color:var(--green)">${k.bargains}</strong> pechinchas &le; -30%</div>`
+    `<div class="kpi"><strong>${k.total}</strong> contas ativas</div>`,
+    `<div class="kpi"><strong style="color:var(--green)">${k.added_24h}</strong> novas (24h)</div>`,
+    `<div class="kpi"><strong style="color:var(--mb-100)">${k.focus_5_8}</strong> foco 5–8+ LDs</div>`,
+    `<div class="kpi"><strong style="color:var(--gold)">${k.urgent}</strong> alvos / jackpots</div>`
   ].join("");
+  document.getElementById("tab-recent-cnt").textContent = String(k.added_24h);
+  document.getElementById("tab-focus-cnt").textContent = String(k.focus_5_8);
+  document.getElementById("tab-all-cnt").textContent = String(k.total);
 }
 
 function renderLdTable() {
@@ -332,21 +383,26 @@ function renderLdTable() {
   document.querySelectorAll("#srv-tabs .pill").forEach(b => b.onclick = () => { state.srvTab = b.dataset.srv; renderLdTable(); });
 
   const rows = DATA.ld_table.filter(r => r.servidor === state.srvTab);
-  document.getElementById("ld-body").innerHTML = rows.length ? rows.map(r => `
-    <tr data-ld="${esc(r.ld_label)}" title="Clique para filtrar contas com ${esc(r.ld_label)} LDs">
-      <td><strong>${esc(r.ld_label)} ${r.ld_label === "1" ? "LD" : "LDs"}</strong></td>
+  document.getElementById("ld-body").innerHTML = rows.length ? rows.map(r => {
+    const isFocus = r.ld_sort >= 5;
+    return `
+    <tr data-ld="${esc(r.ld_label)}" class="${isFocus ? "ld-focus-row" : ""}" title="Clique para filtrar contas com ${esc(r.ld_label)} LDs">
+      <td><strong>${isFocus ? "🎯 " : ""}${esc(r.ld_label)} ${r.ld_label === "1" ? "LD" : "LDs"}</strong></td>
       <td class="num">${r.amostras}</td>
       <td class="num">${fmtBRL(r.min)}</td>
       <td class="num" style="color:var(--green)">${fmtBRL(r.p25)}</td>
       <td class="num"><strong>${fmtBRL(r.p50)}</strong></td>
       <td class="num"${r.outliers_removidos ? ` title="${r.outliers_removidos} extremo(s) filtrado(s)"` : ""}>${fmtBRL(r.media)}</td>
       <td class="num muted">${r.r_por_ld_p50 != null ? fmtBRL(r.r_por_ld_p50) + "/LD" : "—"}</td>
+      <td class="num" style="color:var(--gold)" title="${r.g2g_net_brl ? "Líquido est. após taxas: " + fmtBRL(r.g2g_net_brl) : ""}">${esc(r.g2g_usd || "—")}</td>
       <td class="num muted">${fmtBRL(r.max)}</td>
-    </tr>
-  `).join("") : '<tr><td colspan="8" class="empty">Sem dados para este servidor.</td></tr>';
+    </tr>`;
+  }).join("") : '<tr><td colspan="9" class="empty">Sem dados para este servidor.</td></tr>';
 
   document.querySelectorAll("#ld-body tr[data-ld]").forEach(tr => tr.onclick = () => {
-    const val = parseInt(tr.dataset.ld, 10) >= 7 || tr.dataset.ld === "10+" ? "7+" : tr.dataset.ld;
+    const n = tr.dataset.ld === "10+" ? 10 : parseInt(tr.dataset.ld, 10);
+    const val = n >= 8 ? "8+" : String(n);
+    setView("all", false);
     document.getElementById("f-lds").value = val;
     state.lds = val;
     if (state.srvTab !== "Todos") {
@@ -360,6 +416,7 @@ function renderLdTable() {
 
 function tierBadgeClass(t) {
   if (t === "jackpot") return "b-jackpot";
+  if (t === "focus_5_8") return "b-focus";
   if (t === "duo_premium" || t === "lucifer_usd") return "b-duo";
   if (t === "target" || t === "bargain" || t === "drop") return "b-target";
   if (t === "swift") return "b-swift";
@@ -367,31 +424,67 @@ function tierBadgeClass(t) {
   return "";
 }
 
+function setView(v, autoRender = true) {
+  state.view = v;
+  document.querySelectorAll("#view-tabs .view-tab").forEach(b => b.classList.toggle("active", b.dataset.view === v));
+  document.getElementById("recent-bar").classList.toggle("hidden", v !== "recent");
+  if (v === "recent") {
+    state.sort = "recent";
+    document.getElementById("sort").value = "recent";
+    document.getElementById("view-heading").textContent = "Contas Mais Recentes Adicionadas";
+  } else if (v === "focus") {
+    state.sort = "prio";
+    document.getElementById("sort").value = "prio";
+    document.getElementById("view-heading").textContent = "Foco Principal: 5, 6, 7, 8+ LDs";
+  } else {
+    if (state.sort === "recent") {
+      state.sort = "pct";
+      document.getElementById("sort").value = "pct";
+    }
+    document.getElementById("view-heading").textContent = "Todas as Contas";
+  }
+  if (autoRender) renderAccounts();
+}
+
 function renderVsCell(a) {
+  let top = "";
   if (a.pct_vs_p50 != null && a.p50_ref != null) {
     const p = Math.round(a.pct_vs_p50);
     const cls = p <= -30 ? "vs-hot" : p <= -15 ? "vs-good" : p > 15 ? "vs-bad" : "";
     const prefix = p <= -30 ? "🔥 " : p <= -15 ? "💎 " : p <= 15 ? "✅ " : "🔺 ";
     const pStr = p > 0 ? `+${p}%` : `${p}%`;
-    return `<div class="${cls}">${prefix}${pStr}</div><div class="muted">P50 ${fmtBRL(a.p50_ref)}</div>`;
+    top = `<div class="${cls}">${prefix}${pStr}</div><div class="muted">P50 ${fmtBRL(a.p50_ref)}</div>`;
+  } else {
+    top = `<div class="muted">${esc(a.vs_mercado || "—")}</div>`;
   }
-  return `<div class="muted">${esc(a.vs_mercado || "—")}</div>`;
+  if (a.g2g_short) {
+    const gCls = (a.g2g_profit_min != null && a.g2g_profit_min >= 80) ? "color:var(--gold);font-weight:700" : "color:var(--muted)";
+    top += `<div style="font-size:10.5px;white-space:nowrap;${gCls}" title="${esc(a.g2g_tip || "")}">${esc(a.g2g_short)}</div>`;
+  }
+  return top;
 }
 
 function renderAccounts() {
   const q = state.q.trim().toLowerCase();
   let list = DATA.accounts.filter(a => {
+    if (state.view === "focus" && (a.qtd_lds ?? -1) < 5) return false;
+    if (state.view === "recent" && state.recentWindow !== "all") {
+      const lim = Number(state.recentWindow);
+      if (a.added_hours_ago == null || a.added_hours_ago > lim) return false;
+    }
     if (state.srv && a.srv_norm !== state.srv) return false;
     if (state.orig && !a.origens.toLowerCase().includes(state.orig.toLowerCase())) return false;
     if (state.lds) {
-      if (state.lds === "7+") { if ((a.qtd_lds ?? -1) < 7) return false; }
+      if (state.lds === "5+") { if ((a.qtd_lds ?? -1) < 5) return false; }
+      else if (state.lds === "8+") { if ((a.qtd_lds ?? -1) < 8) return false; }
       else if (a.qtd_lds !== Number(state.lds)) return false;
     }
+    if (state.focus58 && (a.qtd_lds ?? -1) < 5) return false;
     if (state.urgent && !a.urgent) return false;
     if (state.lucifer && !a.tem_lucifer) return false;
     if (state.below && (a.pct_vs_p50 == null || a.pct_vs_p50 >= 0)) return false;
-    if (state.p500 && (a.preco_brl == null || a.preco_brl > 500 || a.foreign)) return false;
     if (state.p1000 && (a.preco_brl == null || a.preco_brl > 1000 || a.foreign)) return false;
+    if (state.p1500 && (a.preco_brl == null || a.preco_brl > 1500 || a.foreign)) return false;
     if (state.no_foreign && a.foreign) return false;
     if (q) {
       const hay = `${a.lds_texto} ${a.lds_canon} ${a.vendedores} ${a.origens} ${a.pvp_extras} ${a.runas_speed} ${a.servidor}`.toLowerCase();
@@ -402,32 +495,36 @@ function renderAccounts() {
 
   const numOrInf = (v, desc = false) => v == null ? (desc ? -1e12 : 1e12) : v;
   list.sort((a, b) => {
+    if (state.sort === "recent") return (b.added_ts - a.added_ts) || (b.id - a.id);
     if (state.sort === "pct") return numOrInf(a.pct_vs_p50) - numOrInf(b.pct_vs_p50) || a.rank - b.rank || numOrInf(a.preco_brl) - numOrInf(b.preco_brl);
     if (state.sort === "prio") return a.rank - b.rank || numOrInf(a.pct_vs_p50) - numOrInf(b.pct_vs_p50) || numOrInf(a.preco_brl) - numOrInf(b.preco_brl);
     if (state.sort === "price_asc") return (a.foreign - b.foreign) || numOrInf(a.preco_brl) - numOrInf(b.preco_brl);
     if (state.sort === "rld_asc") return (a.foreign - b.foreign) || numOrInf(a.r_por_ld) - numOrInf(b.r_por_ld);
     if (state.sort === "lds_desc") return numOrInf(b.qtd_lds, true) - numOrInf(a.qtd_lds, true) || numOrInf(a.preco_brl) - numOrInf(b.preco_brl);
-    return b.id - a.id;
+    return (b.added_ts - a.added_ts) || (b.id - a.id);
   });
 
   document.getElementById("shown-count").textContent = `${list.length} de ${DATA.accounts.length}`;
   document.getElementById("acc-body").innerHTML = list.length ? list.map(a => {
     const link = safeUrl(a.link);
     const priceStr = a.foreign ? esc(a.obs_preco || "USD/Gringo") : `<strong>${fmtBRL(a.preco_brl)}</strong>`;
+    const subPrice = (!a.foreign && a.obs_preco && a.obs_preco.includes("[LATAM")) ? `<div class="muted">${esc(a.obs_preco.replace(/\\[LATAM[^\\]]*\\]\\s*/, ""))}</div>` : "";
     const rldStr = (!a.foreign && a.r_por_ld != null) ? `<div class="muted">${fmtBRL(a.r_por_ld)}/LD</div>` : "";
     const ldPill = `${a.qtd_lds != null ? a.qtd_lds + " LD" + (a.qtd_lds === 1 ? "" : "s") : "LDs"}${a.tier_max ? " • " + esc(a.tier_max) : ""}`;
     const infoParts = [a.swift_max ? `Swift ${a.swift_max}` : "", stripUrls(a.runas_speed), stripUrls(a.pvp_extras)].filter(Boolean);
     const infoText = infoParts.join(" • ") || "—";
     const origShort = shortOrigin(a.origens || "—");
+    const newTag = (a.added_hours_ago != null && a.added_hours_ago <= 6) ? '<span class="b-new">NOVA</span>' : "";
+    const addedShort = a.primeira_vez_visto ? a.primeira_vez_visto.replace(/\\/\\d{4}/, "") : "—";
     return `<tr>
-      <td><span class="badge ${tierBadgeClass(a.alert_tier)}">${esc(a.badge)}</span></td>
+      <td><span class="badge ${tierBadgeClass(a.alert_tier)}">${esc(a.badge)}</span>${newTag}</td>
       <td>${esc(a.srv_norm)}</td>
       <td title="${esc(a.lds_texto)}"><div class="clamp"><span class="ld-pill">${ldPill}</span>${esc(a.lds_texto)}</div></td>
-      <td class="num">${priceStr}${rldStr}</td>
+      <td class="num">${priceStr}${rldStr}${subPrice}</td>
       <td>${renderVsCell(a)}</td>
       <td title="${esc(infoText)}"><div class="clamp muted" style="color:var(--text)">${esc(infoText)}</div></td>
       <td title="${esc(a.vendedores + ' | ' + a.origens)}"><div class="clamp"><strong>${esc(a.vendedores || "—")}</strong> <span class="muted">• ${esc(origShort)}</span></div></td>
-      <td><div class="muted">${esc(a.data_post || "—")}</div>${link ? `<a class="open-link" href="${esc(link)}" target="_blank" rel="noopener">Abrir</a>` : ""}</td>
+      <td><div style="font-size:11.5px;font-weight:600">${esc(addedShort)}</div><div class="muted">${esc(a.data_post || "")}</div>${link ? `<a class="open-link" href="${esc(link)}" target="_blank" rel="noopener">Abrir</a>` : ""}</td>
     </tr>`;
   }).join("") : '<tr><td colspan="8" class="empty">Nenhuma conta encontrada com os filtros atuais.</td></tr>';
 
@@ -437,6 +534,12 @@ function renderAccounts() {
   });
 }
 
+document.querySelectorAll("#view-tabs .view-tab").forEach(b => b.onclick = () => setView(b.dataset.view));
+document.querySelectorAll("#recent-bar .pill").forEach(b => b.onclick = () => {
+  state.recentWindow = b.dataset.window;
+  document.querySelectorAll("#recent-bar .pill").forEach(x => x.classList.toggle("active", x === b));
+  renderAccounts();
+});
 document.getElementById("btn-toggle-ld").onclick = e => {
   state.ldCollapsed = !state.ldCollapsed;
   document.getElementById("ld-panel").classList.toggle("hidden", state.ldCollapsed);
@@ -454,14 +557,14 @@ document.querySelectorAll("#toggles .pill").forEach(b => b.onclick = () => {
   renderAccounts();
 });
 document.getElementById("btn-reset").onclick = () => {
-  Object.assign(state, { q: "", sort: "pct", srv: "", lds: "", orig: "", urgent: false, lucifer: false, below: false, p500: false, p1000: false, no_foreign: false });
+  Object.assign(state, { recentWindow: "all", q: "", srv: "", lds: "", orig: "", focus58: false, urgent: false, lucifer: false, below: false, p1000: false, p1500: false, no_foreign: false });
   document.getElementById("q").value = "";
-  document.getElementById("sort").value = "pct";
   document.getElementById("f-srv").value = "";
   document.getElementById("f-lds").value = "";
   document.getElementById("f-orig").value = "";
   document.querySelectorAll("#toggles .pill").forEach(b => b.classList.remove("active"));
-  renderAccounts();
+  document.querySelectorAll("#recent-bar .pill").forEach(x => x.classList.toggle("active", x.dataset.window === "all"));
+  setView(state.view);
 };
 
 function renderQuarantine() {
@@ -513,8 +616,9 @@ def build_dashboard_payload(conn) -> dict:
     eval_details = market["eval_details"]
     rows = conn.execute("SELECT * FROM anuncios WHERE status='ativo' ORDER BY id DESC").fetchall()
 
+    now_dt = datetime.now()
     accounts = []
-    urgent_cnt = bargain_cnt = brl_cnt = 0
+    urgent_cnt = bargain_cnt = brl_cnt = focus_cnt = added_24h_cnt = 0
     for row in rows:
         d = dict(row)
         aid = d["id"]
@@ -525,13 +629,23 @@ def build_dashboard_payload(conn) -> dict:
         p_now = sw_db.to_num(d.get("preco_brl"))
         qtd = d.get("qtd_lds")
         r_por_ld = round(p_now / qtd) if (not foreign and p_now and p_now > 0 and qtd and qtd >= 1) else None
+        first_seen = d.get("primeira_vez_visto") or d.get("ultima_vez_visto") or ""
+        added_dt = sw_db._parse_dt(first_seen)
+        added_ts = int(added_dt.timestamp() * 1000) if added_dt != datetime.min else 0
+        added_hours_ago = round(max(0.0, (now_dt - added_dt).total_seconds() / 3600.0), 2) if added_dt != datetime.min else None
+
         if alert["urgent"]:
             urgent_cnt += 1
         if is_bargain:
             bargain_cnt += 1
         if not foreign and p_now and p_now > 0:
             brl_cnt += 1
+        if qtd is not None and qtd >= 5:
+            focus_cnt += 1
+        if added_hours_ago is not None and added_hours_ago <= 24.0:
+            added_24h_cnt += 1
 
+        g2g = sw_db.estimate_resale_margin(d)
         accounts.append({
             "id": aid,
             "srv_norm": _norm_srv_label(d.get("servidor") or ""),
@@ -548,6 +662,9 @@ def build_dashboard_payload(conn) -> dict:
             "vs_mercado": ev_info.get("vs_mercado") or "",
             "pct_vs_p50": ev_info.get("pct_vs_p50"),
             "p50_ref": ev_info.get("p50_ref"),
+            "g2g_short": g2g["short"] if g2g else "",
+            "g2g_profit_min": g2g["profit_min"] if g2g else None,
+            "g2g_tip": g2g["discord_txt"].replace("**", "").replace("\n", " • ") if g2g else "",
             "is_bargain": is_bargain,
             "alert_tier": alert["tier"],
             "badge": TIER_BADGE.get(alert["tier"], "Normal"),
@@ -559,12 +676,23 @@ def build_dashboard_payload(conn) -> dict:
             "vendedores": d.get("vendedor_principal") or d.get("vendedores") or "",
             "origens": d.get("origens") or "",
             "data_post": d.get("data_post") or "",
+            "primeira_vez_visto": first_seen,
+            "ultima_vez_visto": d.get("ultima_vez_visto") or "",
+            "added_ts": added_ts,
+            "added_hours_ago": added_hours_ago,
             "link": d.get("link_post") or d.get("album_url") or "",
         })
 
     return {
-        "generated_at": datetime.now().strftime("%d/%m/%Y %H:%M"),
-        "kpis": {"total": len(accounts), "brl_priced": brl_cnt, "urgent": urgent_cnt, "bargains": bargain_cnt},
+        "generated_at": now_dt.strftime("%d/%m/%Y %H:%M"),
+        "kpis": {
+            "total": len(accounts),
+            "brl_priced": brl_cnt,
+            "urgent": urgent_cnt,
+            "bargains": bargain_cnt,
+            "focus_5_8": focus_cnt,
+            "added_24h": added_24h_cnt,
+        },
         "ld_table": market["ld_table"],
         "accounts": accounts,
         "quarantine": sw_db.list_quarentena(conn, limit=30),

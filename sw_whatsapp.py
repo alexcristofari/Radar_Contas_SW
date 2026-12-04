@@ -551,9 +551,9 @@ def run_scan(
                 cap_cutoff = now_dt - timedelta(hours=36)
                 cutoff = max(inc_cutoff, cap_cutoff)
                 if gap_hours <= 3.5:
-                    effective_scrolls = min(max_scrolls, 18)
+                    effective_scrolls = min(max_scrolls, 28)
                 elif gap_hours <= 12.0:
-                    effective_scrolls = min(max_scrolls, 35)
+                    effective_scrolls = min(max_scrolls, 40)
                 else:
                     effective_scrolls = max(max_scrolls, 55)
             except ValueError:

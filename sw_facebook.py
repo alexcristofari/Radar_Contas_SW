@@ -19,7 +19,70 @@ BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_PROFILE = BASE_DIR / "dados" / "fb_profile"
 DEFAULT_DB = BASE_DIR / "dados" / "sw_mercado.db"
 DEFAULT_OUT = BASE_DIR / "dados" / "sw_fb_raw.json"
+DEFAULT_GROUPS_FILE = BASE_DIR / "fb_groups.json"
 DEFAULT_GROUP_URL = "https://www.facebook.com/groups/184067825291662?sorting_setting=CHRONOLOGICAL"
+
+
+def load_fb_groups(groups_file: Path, explicit_url: str = "") -> list[dict]:
+    if explicit_url:
+        return [{"name": "FB Principal", "url": explicit_url, "region": "BR", "default_currency": "BRL", "enabled": True, "max_scrolls": 36}]
+    if groups_file.exists():
+        try:
+            data = json.loads(groups_file.read_text(encoding="utf-8-sig"))
+            enabled = [g for g in data if isinstance(g, dict) and g.get("enabled", True) and g.get("url")]
+            if enabled:
+                return enabled
+        except Exception:
+            pass
+    return [{"name": "FB BR Principal", "url": DEFAULT_GROUP_URL, "region": "BR", "default_currency": "BRL", "enabled": True, "max_scrolls": 36}]
+
+
+def _ensure_newest_sort(page) -> str:
+    """Garante que o feed do grupo esteja ordenado por 'Novos posts' e não 'Mais relevantes'."""
+    js_check = """
+    () => {
+        const feed = document.querySelector('[role="feed"]');
+        if (!feed) return 'no_feed';
+        const first = feed.firstElementChild;
+        const headTxt = (first ? (first.innerText || '') : '').trim().toLowerCase();
+        if (/novos posts|new posts|publicaciones nuevas|m[aá]s recientes/i.test(headTxt)) {
+            return 'already_newest';
+        }
+        // Procura botão de ordenação no cabeçalho do feed
+        for (const el of (first || document).querySelectorAll('[role="button"], button')) {
+            const t = (el.innerText || el.getAttribute('aria-label') || '').trim().toLowerCase();
+            if (/mais relevantes|most relevant|atividade recente|recent activity|m[aá]s relevantes|destacados|classificar/i.test(t)) {
+                try { el.click(); return 'clicked_dropdown'; } catch (e) {}
+            }
+        }
+        return 'no_dropdown';
+    }
+    """
+    try:
+        st = page.evaluate(js_check)
+    except Exception:
+        return "err"
+    if st != "clicked_dropdown":
+        return st
+    time.sleep(0.9)
+    js_pick = """
+    () => {
+        for (const el of document.querySelectorAll('[role="menuitem"], [role="menuitemradio"], [role="option"], [role="radio"], div[tabindex="0"], span')) {
+            const t = (el.innerText || '').trim().toLowerCase();
+            if (/^(novos posts|new posts|publicaciones nuevas)$/i.test(t) || /^novos posts\\b|^new posts\\b|^publicaciones nuevas\\b/i.test(t)) {
+                try { el.click(); return 'switched_newest'; } catch (e) {}
+            }
+        }
+        return 'option_not_found';
+    }
+    """
+    try:
+        res = page.evaluate(js_pick)
+        if res == "switched_newest":
+            time.sleep(2.0)
+        return res
+    except Exception:
+        return "err"
 
 
 def launch_fb_context(pw, profile_dir: Path, minimized: bool = False):
@@ -27,7 +90,9 @@ def launch_fb_context(pw, profile_dir: Path, minimized: bool = False):
     cleanup_stale_profile_lock(profile_dir)
     args = ["--disable-notifications"]
     if minimized:
-        args.append("--start-minimized")
+        # Off-screen em vez de --start-minimized: invisível para o usuário, mas sem congelar
+        # o IntersectionObserver / scroll virtualizado do feed do Facebook no Windows.
+        args.append("--window-position=-2400,-2400")
     kwargs = {
         "channel": "chrome",
         "headless": False,
@@ -123,8 +188,10 @@ def _estimate_age_hours(data_post: str) -> float | None:
         return 0.0
     if "ontem" in s or "yesterday" in s:
         return 24.0
-    m = re.match(r"^(\d+)\s*(min|m|h|hr|hrs|d|sem|w)\b", s)
+    m = re.search(r"(?:^|\b)(\d+)\s*(min|m|h|hr|hrs|d|sem|w)\b", s)
     if not m:
+        if "uma hora" in s or "1 hora" in s:
+            return 1.0
         return None
     val = int(m.group(1))
     unit = m.group(2)
@@ -139,6 +206,25 @@ def _estimate_age_hours(data_post: str) -> float | None:
     return None
 
 
+def _clean_fb_text(raw_text: str) -> str:
+    """Remove spam repetido de 'Facebook', linhas ofuscadas de 1 letra e rodapé de comentário."""
+    lines = []
+    for ln in (raw_text or "").splitlines():
+        s = ln.replace("\u034f", "").replace("\u200b", "").replace("\u00a0", " ").strip()
+        if not s:
+            continue
+        low = s.lower()
+        if low == "facebook" or low == "·":
+            continue
+        if low.startswith("comentar como ") or low.startswith("escreva um coment"):
+            break
+        # Linhas de ofuscação de timestamp do FB (1 caractere isolado por linha)
+        if len(s) == 1 and s.isalnum():
+            continue
+        lines.append(s)
+    return "\n".join(lines).strip()
+
+
 def _extract_visible_posts(page) -> list[dict]:
     js = """
     () => {
@@ -146,10 +232,12 @@ def _extract_visible_posts(page) -> list[dict]:
         if (!feed) return [];
         const nodes = Array.from(feed.children);
         const results = [];
-        for (const el of nodes) {
+        const relTimeRe = /^(?:agora|just now|ontem|yesterday|\\d+\\s*(?:min|m|h|hr|hrs|d|sem|w)\\b|há\\s+)/i;
+        for (const [domIdx, el] of nodes.entries()) {
             const rawText = (el.innerText || '').trim();
-            if (!rawText || rawText.length < 20) continue;
+            if (!rawText || rawText.length < 25) continue;
             if (el.getAttribute('aria-hidden') === 'true') continue;
+            if (/^classificar feed do grupo/i.test(rawText)) continue;
 
             // Tenta expandir "Ver mais" / "See more" antes de capturar o texto
             for (const btn of el.querySelectorAll('[role="button"], div[tabindex="0"], span[role="button"]')) {
@@ -159,13 +247,21 @@ def _extract_visible_posts(page) -> list[dict]:
                 }
             }
 
-            const fullText = (el.innerText || '').trim().slice(0, 3500);
-            const authorEl = el.querySelector('h2 a, h3 a, a[href*="/user/"], strong a');
-            let vendedor = authorEl ? (authorEl.innerText || '').trim() : '';
-            if (!vendedor) {
-                const lines = fullText.split(/\\n+/).map(s => s.trim()).filter(Boolean);
-                if (lines.length) vendedor = lines[0].slice(0, 80);
+            const fullText = (el.innerText || '').trim().slice(0, 4500);
+            const cleanLines = fullText
+                .split(/\\n+/)
+                .map(s => s.replace(/[\\u034f\\u200b]/g, '').trim())
+                .filter(s => s && s.toLowerCase() !== 'facebook' && s !== '·' && !(s.length === 1 && /[a-z0-9]/i.test(s)));
+
+            let vendedor = '';
+            for (const cand of el.querySelectorAll('h2 a, h3 a, a[href*="/user/"], h2, h3, strong a, strong')) {
+                const t = (cand.innerText || cand.getAttribute('aria-label') || '').trim();
+                if (t && t.length >= 2 && t.length <= 70 && t.toLowerCase() !== 'facebook' && !/^novos posts$/i.test(t)) {
+                    vendedor = t;
+                    break;
+                }
             }
+            if (!vendedor && cleanLines.length) vendedor = cleanLines[0].slice(0, 80);
 
             let linkPost = '';
             let dataPost = '';
@@ -175,14 +271,22 @@ def _extract_visible_posts(page) -> list[dict]:
                 if (/\\/(?:posts|permalink)\\//i.test(href) || /multi_permalinks=/i.test(href)) {
                     if (!linkPost) linkPost = href;
                     const t = (a.innerText || a.getAttribute('aria-label') || '').trim();
-                    if (t && t.length <= 35 && !dataPost) dataPost = t;
+                    if (t && t.length <= 45 && !dataPost) dataPost = t;
                 }
             }
             if (!dataPost) {
-                for (const sp of el.querySelectorAll('a span, abbr')) {
+                for (const ln of cleanLines.slice(0, 6)) {
+                    if (relTimeRe.test(ln)) {
+                        dataPost = ln.split(',')[0].trim();
+                        break;
+                    }
+                }
+            }
+            if (!dataPost) {
+                for (const sp of el.querySelectorAll('a span, abbr, span')) {
                     const t = (sp.innerText || sp.getAttribute('aria-label') || '').trim();
-                    if (/^(agora|just now|ontem|yesterday|\\d+\\s*(?:min|m|h|d|sem|w))\\b/i.test(t)) {
-                        dataPost = t;
+                    if (t.length <= 40 && relTimeRe.test(t)) {
+                        dataPost = t.split(',')[0].trim();
                         break;
                     }
                 }
@@ -196,8 +300,9 @@ def _extract_visible_posts(page) -> list[dict]:
                 }
             }
 
-            const isPinned = /(?:publica[çc][ãa]o\\s+fixada|destaque|pinned\\s+post|featured)/i.test(rawText.slice(0, 180));
+            const isPinned = /(?:publica[çc][ãa]o\\s+fixada|destaque|pinned\\s+post|featured)/i.test(cleanLines.slice(0, 4).join(' '));
             results.push({
+                dom_idx: domIdx,
                 origem: 'Facebook',
                 vendedor,
                 data_post: dataPost,
@@ -213,9 +318,139 @@ def _extract_visible_posts(page) -> list[dict]:
     return page.evaluate(js)
 
 
+def _scan_single_group(
+    page,
+    grp: dict,
+    effective_hours: float,
+    max_posts: int,
+    known_links: set[str],
+    known_sigs: set[str],
+    incremental: bool,
+) -> tuple[list[dict], dict]:
+    gname = grp.get("name") or "Facebook"
+    gurl = grp["url"]
+    region = str(grp.get("region") or "BR").upper()
+    def_cur = str(grp.get("default_currency") or ("BRL" if region == "BR" else "USD")).upper()
+    max_scrolls = int(grp.get("max_scrolls") or 30)
+    origem_label = "Facebook" if region == "BR" else f"Facebook ({gname.replace('FB ', '').strip()})"
+
+    tg0 = time.perf_counter()
+    page.goto(gurl, wait_until="domcontentloaded", timeout=60000)
+    time.sleep(2.0)
+
+    block_reason = _check_auth_or_block(page)
+    if block_reason:
+        return [], {"name": gname, "status": block_reason, "posts": 0, "scrolls": 0, "t_total": round(time.perf_counter() - tg0, 2)}
+
+    try:
+        page.wait_for_selector('[role="feed"]', timeout=20000)
+    except PwTimeoutError:
+        br = _check_auth_or_block(page) or "feed_timeout"
+        return [], {"name": gname, "status": br, "posts": 0, "scrolls": 0, "t_total": round(time.perf_counter() - tg0, 2)}
+
+    time.sleep(1.5)
+    sort_status = _ensure_newest_sort(page)
+
+    collected: list[dict] = []
+    seen_keys: set[str] = set()
+    known_streak = 0
+    no_new_scrolls = 0
+    non_pinned_seen = 0
+    scrolls_used = 0
+    stop_reason = "limit"
+
+    for _ in range(max_scrolls):
+        _ = _extract_visible_posts(page)
+        time.sleep(0.35)
+        batch = _extract_visible_posts(page)
+
+        added_this_round = 0
+        should_stop = False
+        for raw in batch:
+            clean_text = _clean_fb_text(raw.get("texto_completo") or "")
+            if len(clean_text) < 20:
+                continue
+            clean_link = _clean_fb_link(raw.get("link_post") or "")
+            extras_raw = [_clean_fb_link(u) for u in (raw.get("links_extras") or [])]
+            extras = list(dict.fromkeys(u for u in extras_raw if u))
+            vendedor = (raw.get("vendedor") or "").strip()
+            key = clean_link or f"idx:{raw.get('dom_idx')}|{vendedor}|{clean_text[:90]}"
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            added_this_round += 1
+
+            is_pinned = bool(raw.get("is_pinned"))
+            age_h = _estimate_age_hours(raw.get("data_post") or "")
+
+            if not is_pinned:
+                non_pinned_seen += 1
+                album_hit = any(sw_db.normalize_url(u) in known_links for u in extras)
+                v_norm = sw_db.strip_accents(vendedor).lower().strip()
+                body_norm = re.sub(r"\s+", " ", sw_db.strip_accents(clean_text).lower()).strip()
+                sig_hit = bool(
+                    v_norm and any(sig.startswith(f"{v_norm}|") and sig.split("|", 1)[1] in body_norm for sig in known_sigs)
+                )
+                is_known = bool((clean_link and clean_link in known_links) or album_hit or sig_hit)
+                if is_known:
+                    known_streak += 1
+                    if incremental and known_streak >= 3:
+                        stop_reason = "known_posts"
+                        should_stop = True
+                        break
+                    continue
+                known_streak = 0
+                if non_pinned_seen > 4 and age_h is not None and age_h > effective_hours:
+                    stop_reason = "hours_cutoff"
+                    should_stop = True
+                    break
+
+            collected.append({
+                "origem": origem_label,
+                "region": region,
+                "default_currency": def_cur,
+                "vendedor": vendedor,
+                "data_post": raw.get("data_post") or "",
+                "link_post": clean_link,
+                "texto_completo": clean_text,
+                "links_extras": extras,
+            })
+            if len(collected) >= max_posts:
+                stop_reason = "max_posts"
+                should_stop = True
+                break
+
+        if should_stop:
+            break
+        no_new_scrolls = 0 if added_this_round > 0 else (no_new_scrolls + 1)
+        if no_new_scrolls >= 5:
+            stop_reason = "feed_end"
+            break
+
+        scrolls_used += 1
+        page.evaluate("window.scrollBy(0, 650)")
+        time.sleep(0.9)
+
+    metric = {
+        "name": gname,
+        "status": "ok",
+        "sort": sort_status,
+        "stop_reason": stop_reason,
+        "posts": len(collected),
+        "scrolls": scrolls_used,
+        "t_total": round(time.perf_counter() - tg0, 2),
+    }
+    print(
+        f"FB Grupo '{gname}': {len(collected)} posts | sort={sort_status} | "
+        f"parada={stop_reason} | scrolls={scrolls_used} | tempo={metric['t_total']}s",
+        flush=True,
+    )
+    return collected, metric
+
+
 def run_scan(
     profile_dir: Path,
-    group_url: str,
+    groups: list[dict],
     hours: int,
     max_posts: int,
     db_path: Path | None,
@@ -223,137 +458,74 @@ def run_scan(
     incremental: bool = False,
 ) -> int:
     known_links: set[str] = set()
+    known_sigs: set[str] = set()
+    effective_hours = float(hours)
     if incremental and db_path and db_path.exists():
         conn = sw_db.get_connection(db_path)
-        known_links = sw_db.get_known_fb_links(conn, limit=300)
+        known_links = sw_db.get_known_fb_links(conn, limit=400)
+        known_sigs = sw_db.get_known_fb_signatures(conn, limit=350)
+        last_ts_str = sw_db.get_meta(conn, "fb_last_scan_ts")
         conn.close()
+        if last_ts_str:
+            try:
+                last_dt = datetime.strptime(last_ts_str, "%Y-%m-%d %H:%M:%S")
+                gap_h = max(0.0, (datetime.now() - last_dt).total_seconds() / 3600.0)
+                effective_hours = min(float(hours), max(3.0, gap_h + 1.5))
+            except ValueError:
+                pass
 
-    collected: list[dict] = []
-    seen_keys: set[str] = set()
-    new_count = 0
+    all_collected: list[dict] = []
+    group_metrics: list[dict] = []
     t_run0 = time.perf_counter()
     t_boot0 = time.perf_counter()
-    scrolls_used = 0
+    auth_blocked: str | None = None
 
     with sync_playwright() as pw:
         ctx = launch_fb_context(pw, profile_dir, minimized=True)
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
-        page.goto(group_url, wait_until="domcontentloaded", timeout=60000)
-        time.sleep(2.0)
-
-        block_reason = _check_auth_or_block(page)
-        if block_reason:
-            t_boot = round(time.perf_counter() - t_boot0, 2)
-            print(f"{block_reason} (t_boot={t_boot:.2f}s)", file=sys.stderr, flush=True)
-            ctx.close()
-            if db_path and db_path.exists():
-                conn = sw_db.get_connection(db_path)
-                sw_db.set_meta(conn, "fb_last_timings", json.dumps({
-                    "ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    "status": block_reason,
-                    "t_boot": t_boot,
-                    "t_feed": 0.0,
-                    "t_total": round(time.perf_counter() - t_run0, 2),
-                    "scrolls_used": 0,
-                }))
-                conn.close()
-            return 2
-
-        try:
-            page.wait_for_selector('[role="feed"]', timeout=25000)
-        except PwTimeoutError:
-            t_boot = round(time.perf_counter() - t_boot0, 2)
-            block_reason = _check_auth_or_block(page) or "FACEBOOK_FEED_TIMEOUT"
-            print(f"{block_reason} (t_boot={t_boot:.2f}s)", file=sys.stderr, flush=True)
-            ctx.close()
-            if db_path and db_path.exists():
-                conn = sw_db.get_connection(db_path)
-                sw_db.set_meta(conn, "fb_last_timings", json.dumps({
-                    "ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    "status": block_reason,
-                    "t_boot": t_boot,
-                    "t_feed": 0.0,
-                    "t_total": round(time.perf_counter() - t_run0, 2),
-                    "scrolls_used": 0,
-                }))
-                conn.close()
-            return 2
-
-        time.sleep(1.5)
         t_boot = round(time.perf_counter() - t_boot0, 2)
         t_feed0 = time.perf_counter()
-        known_streak = 0
-        no_new_scrolls = 0
-        non_pinned_seen = 0
-        stop_reason = "limit"
 
-        for _ in range(30):
-            # Primeira passada expande "Ver mais", pequena pausa para DOM atualizar textos curtos
-            _ = _extract_visible_posts(page)
-            time.sleep(0.35)
-            batch = _extract_visible_posts(page)
-
-            added_this_round = 0
-            should_stop = False
-            for raw in batch:
-                clean_link = _clean_fb_link(raw.get("link_post") or "")
-                extras = [_clean_fb_link(u) for u in (raw.get("links_extras") or [])]
-                key = clean_link or f"{raw.get('vendedor', '')}|{raw.get('texto_completo', '')[:120]}"
-                if key in seen_keys:
-                    continue
-                seen_keys.add(key)
-                added_this_round += 1
-
-                is_pinned = bool(raw.get("is_pinned"))
-                age_h = _estimate_age_hours(raw.get("data_post") or "")
-
-                if not is_pinned:
-                    non_pinned_seen += 1
-                    if clean_link and clean_link in known_links:
-                        known_streak += 1
-                        if incremental and known_streak >= 2:
-                            stop_reason = "known_links"
-                            should_stop = True
-                            break
-                        continue
-                    known_streak = 0
-                    if non_pinned_seen > 3 and age_h is not None and age_h > hours:
-                        stop_reason = "hours_cutoff"
-                        should_stop = True
-                        break
-
-                new_count += 1
-                collected.append({
-                    "origem": "Facebook",
-                    "vendedor": raw.get("vendedor") or "",
-                    "data_post": raw.get("data_post") or "",
-                    "link_post": clean_link,
-                    "texto_completo": raw.get("texto_completo") or "",
-                    "links_extras": [u for u in extras if u],
-                })
-                if len(collected) >= max_posts:
-                    stop_reason = "max_posts"
-                    should_stop = True
-                    break
-
-            if should_stop:
+        for grp in groups:
+            g_posts, g_metric = _scan_single_group(
+                page=page,
+                grp=grp,
+                effective_hours=effective_hours,
+                max_posts=max_posts,
+                known_links=known_links,
+                known_sigs=known_sigs,
+                incremental=incremental,
+            )
+            group_metrics.append(g_metric)
+            if g_metric["status"] in ("FACEBOOK_AUTH_REQUIRED", "FACEBOOK_CHECKPOINT_OR_CAPTCHA"):
+                auth_blocked = g_metric["status"]
+                print(f"{auth_blocked} em '{grp.get('name')}'", file=sys.stderr, flush=True)
                 break
-            no_new_scrolls = 0 if added_this_round > 0 else (no_new_scrolls + 1)
-            if no_new_scrolls >= 3:
-                stop_reason = "feed_end"
-                break
-
-            scrolls_used += 1
-            page.evaluate("window.scrollBy(0, 1800)")
-            time.sleep(1.3)
+            all_collected.extend(g_posts)
 
         t_feed = round(time.perf_counter() - t_feed0, 2)
         ctx.close()
 
     t_total = round(time.perf_counter() - t_run0, 2)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(collected, ensure_ascii=False, indent=2), encoding="utf-8")
+    if auth_blocked and not all_collected:
+        if db_path and db_path.exists():
+            conn = sw_db.get_connection(db_path)
+            sw_db.set_meta(conn, "fb_last_timings", json.dumps({
+                "ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "status": auth_blocked,
+                "t_boot": t_boot,
+                "t_feed": t_feed,
+                "t_total": t_total,
+                "scrolls_used": 0,
+                "groups": group_metrics,
+            }, ensure_ascii=False))
+            conn.close()
+        return 2
 
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(all_collected, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    total_scrolls = sum(int(m.get("scrolls") or 0) for m in group_metrics)
     if db_path and db_path.exists():
         conn = sw_db.get_connection(db_path)
         now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -361,30 +533,31 @@ def run_scan(
         sw_db.set_meta(conn, "fb_last_timings", json.dumps({
             "ts": now_s,
             "status": "ok",
-            "stop_reason": stop_reason,
-            "posts": len(collected),
+            "posts": len(all_collected),
             "t_boot": t_boot,
             "t_feed": t_feed,
             "t_total": t_total,
-            "scrolls_used": scrolls_used,
-        }))
+            "scrolls_used": total_scrolls,
+            "groups": group_metrics,
+        }, ensure_ascii=False))
         conn.close()
 
     print(
-        f"FACEBOOK_SCAN_OK total_posts={len(collected)} novos_ate_parada={new_count} "
-        f"motivo_parada={stop_reason} t_boot={t_boot:.2f}s t_feed={t_feed:.2f}s scrolls={scrolls_used} arquivo={out_path}",
+        f"FACEBOOK_SCAN_OK grupos={len(group_metrics)} total_posts={len(all_collected)} "
+        f"t_boot={t_boot:.2f}s t_feed={t_feed:.2f}s scrolls={total_scrolls} arquivo={out_path}",
         flush=True,
     )
     return 0
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Coletor rápido do Facebook via Chrome local (Playwright).")
+    parser = argparse.ArgumentParser(description="Coletor rápido multi-grupos do Facebook via Chrome local (Playwright).")
     parser.add_argument("--profile", default=str(DEFAULT_PROFILE), help="Diretório do perfil Chrome do Facebook.")
     parser.add_argument("--login", action="store_true", help="Abre Chrome para fazer login no Facebook.")
-    parser.add_argument("--group-url", default=DEFAULT_GROUP_URL, help="URL do grupo do Facebook.")
+    parser.add_argument("--group-url", default="", help="URL única de grupo (sobrescreve fb_groups.json).")
+    parser.add_argument("--groups-file", default=str(DEFAULT_GROUPS_FILE), help="JSON com lista de grupos BR/LATAM.")
     parser.add_argument("--hours", type=int, default=12, help="Janela máxima em horas.")
-    parser.add_argument("--max-posts", type=int, default=60, help="Limite máximo de posts coletados.")
+    parser.add_argument("--max-posts", type=int, default=45, help="Limite máximo de posts por grupo.")
     parser.add_argument("--db", default=str(DEFAULT_DB), help="Caminho do banco SQLite.")
     parser.add_argument("--output", default=str(DEFAULT_OUT), help="JSON de saída.")
     parser.add_argument("--incremental", action="store_true", help="Para ao encontrar posts seguidos já salvos no SQLite.")
@@ -392,13 +565,14 @@ def main() -> None:
 
     profile_dir = Path(args.profile)
     if args.login:
-        sys.exit(run_login(profile_dir, args.group_url))
+        sys.exit(run_login(profile_dir, args.group_url or DEFAULT_GROUP_URL))
 
+    groups = load_fb_groups(Path(args.groups_file), explicit_url=args.group_url)
     db_path = Path(args.db) if args.db else None
     sys.exit(
         run_scan(
             profile_dir=profile_dir,
-            group_url=args.group_url,
+            groups=groups,
             hours=args.hours,
             max_posts=args.max_posts,
             db_path=db_path,

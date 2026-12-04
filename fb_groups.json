@@ -1,0 +1,58 @@
+[
+  {
+    "name": "FB BR Principal",
+    "url": "https://www.facebook.com/groups/184067825291662?sorting_setting=CHRONOLOGICAL",
+    "region": "BR",
+    "default_currency": "BRL",
+    "enabled": true,
+    "max_scrolls": 36
+  },
+  {
+    "name": "FB LATAM ES/EN (9.5k)",
+    "url": "https://www.facebook.com/groups/396879707730210?sorting_setting=CHRONOLOGICAL",
+    "region": "LATAM",
+    "default_currency": "USD",
+    "enabled": true,
+    "max_scrolls": 24
+  },
+  {
+    "name": "FB LATAM V/C Latinos (5k)",
+    "url": "https://www.facebook.com/groups/1125436481123834?sorting_setting=CHRONOLOGICAL",
+    "region": "LATAM",
+    "default_currency": "USD",
+    "enabled": true,
+    "max_scrolls": 20
+  },
+  {
+    "name": "FB LATAM Venta/Cambio (1.8k)",
+    "url": "https://www.facebook.com/groups/1353859201455747?sorting_setting=CHRONOLOGICAL",
+    "region": "LATAM",
+    "default_currency": "USD",
+    "enabled": true,
+    "max_scrolls": 16
+  },
+  {
+    "name": "FB LATAM México (1.5k)",
+    "url": "https://www.facebook.com/groups/1661879197404531?sorting_setting=CHRONOLOGICAL",
+    "region": "LATAM",
+    "default_currency": "MXN",
+    "enabled": false,
+    "max_scrolls": 14
+  },
+  {
+    "name": "FB LATAM Colombia (936)",
+    "url": "https://www.facebook.com/groups/1246525142071772?sorting_setting=CHRONOLOGICAL",
+    "region": "LATAM",
+    "default_currency": "COP",
+    "enabled": false,
+    "max_scrolls": 14
+  },
+  {
+    "name": "FB LATAM Privado 24k (ativar apos entrar)",
+    "url": "https://www.facebook.com/groups/333070113553851?sorting_setting=CHRONOLOGICAL",
+    "region": "LATAM",
+    "default_currency": "USD",
+    "enabled": false,
+    "max_scrolls": 20
+  }
+]

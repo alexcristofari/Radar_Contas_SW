@@ -245,6 +245,8 @@ def main() -> None:
                 try:
                     fm = json.loads(fb_m_raw)
                     print(f"FB status={fm.get('status')} | boot={fm.get('t_boot')}s | feed={fm.get('t_feed')}s | coleta_fb={fm.get('t_total')}s | scrolls={fm.get('scrolls_used')}", flush=True)
+                    for g in fm.get("groups", []):
+                        print(f"  - {g.get('name')}: {g.get('t_total')}s (status={g.get('status')}, sort={g.get('sort','-')}, posts={g.get('posts')}, scrolls={g.get('scrolls')})", flush=True)
                 except Exception:
                     pass
         print(
