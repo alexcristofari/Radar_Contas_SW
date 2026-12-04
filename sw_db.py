@@ -1,0 +1,1061 @@
+"""Banco de dados SQLite multi-origem, deduplicação cross-platform e detector de preços."""
+
+import hashlib
+import json
+import re
+import sqlite3
+import statistics
+import unicodedata
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
+
+TIER_WEIGHT = {"S+": 100, "S": 50, "A": 25, "B": 10}
+TIER_RANK = {"S+": 4, "S": 3, "A": 2, "B": 1}
+
+DEFAULT_TIERS: list[tuple[str, str, str]] = [
+    ("Lucifer", "S+", "lucifer,lúcifer,luci,light demon,demon light,demônio de luz,demonio de luz,demon de luz"),
+    ("Giana", "S", "giana"),
+    ("Ragdoll", "S", "ragdoll,ragdol"),
+    ("Nephthys", "S", "nephthys,nephtys,nepth,nepht"),
+    ("Lora", "S", "lora"),
+    ("Tian Lang", "S", "tian lang,tianlang"),
+    ("Yeonhong", "S", "yeonhong,yehong"),
+    ("Zerath", "S", "zerath"),
+    ("Maximillian", "S", "maximillian,maximilian,maxi,maxxi"),
+    ("Kovarci", "S", "kovarci"),
+    ("Velaska", "S", "velaska,valeska"),
+    ("Veronica", "S", "veronica,verônica"),
+    ("Giselle", "S", "giselle"),
+    ("Dark Stark", "S", "dark stark,stark dark,stark dark collab"),
+    ("Valantis", "S", "valantis"),
+    ("Ongyouki", "S", "ongyouki"),
+    ("Asima", "S", "asima,ásima"),
+    ("Talisman", "S", "talisman,talisma,talismã"),
+    ("Narsha", "S", "narsha,nasha"),
+    ("Nicki", "S", "nicki,nicky"),
+    ("Wedjat", "S", "wedjat"),
+    ("Julianne", "S", "julianne"),
+    ("Han", "S", "han"),
+    ("Zeratu", "S", "zeratu"),
+    ("Shun", "S", "shun"),
+    ("Sylvia", "S", "sylvia,silvia"),
+    ("Kiki", "S", "kiki"),
+    ("Mi Ying", "A", "mi ying,panda dark,dark panda"),
+    ("Beelzebub", "A", "beelzebub,belzebu,belzebub"),
+    ("Isis", "A", "isis"),
+    ("Akroma", "A", "akroma"),
+    ("Eleanor", "A", "eleanor"),
+    ("Cadiz", "A", "cadiz"),
+    ("Oberon", "A", "oberon"),
+    ("Trinity", "A", "trinity"),
+    ("Vancliffe", "A", "vancliffe"),
+    ("Eludia", "A", "eludia"),
+    ("Douman", "A", "douman"),
+    ("Daniel", "A", "daniel"),
+    ("Groa", "A", "groa"),
+    ("N1X", "A", "n1x,n1x h.d,hacker dark"),
+    ("Ritsu", "A", "ritsu"),
+    ("Seimei", "A", "seimei"),
+    ("Pater", "A", "pater"),
+    ("Gojo Dark", "A", "gojo dark,gojo dark (versão sw)"),
+    ("Gojo Light", "A", "gojo light,gojo light sw"),
+    ("Frieren Dark", "A", "frieren dark"),
+    ("Frieren Light", "A", "frieren light,frieren de luz,frieren collab"),
+    ("Tanjiro Light", "A", "tanjiro light,tangiro ligth,tangiro light,tanjiro light collab"),
+    ("Dark Aragorn", "A", "dark aragorn,dark aragorn collab"),
+    ("Craig", "A", "craig"),
+    ("Nyx", "A", "nyx"),
+    ("Laima", "A", "laima"),
+    ("Woonsa", "A", "woonsa"),
+    ("Celia", "A", "celia,célia"),
+    ("Shan", "A", "shan"),
+    ("Geldnir", "A", "geldnir"),
+    ("Hanwul", "A", "hanwul"),
+    ("Nigong", "A", "nigong"),
+    ("Manannan", "A", "manannan"),
+    ("Thebae", "A", "thebae"),
+    ("Shazam", "A", "shazam"),
+    ("Jessica", "A", "jessica,jéssica"),
+    ("Dyeus", "A", "dyeus"),
+    ("Destiny", "A", "destiny"),
+    ("Jagger", "A", "jagger"),
+    ("Sigrid", "A", "sigrid"),
+    ("Light Painter", "A", "light painter"),
+]
+
+ALBUM_RE = re.compile(r"https?://(?:(?:www\.)?imgur\.com/(?:a|gallery)/[A-Za-z0-9_-]+|photos\.app\.goo\.gl/[A-Za-z0-9_-]+)", re.I)
+LUCIFER_FALLBACK_RE = re.compile(r"\b(?:lucifer|luci|light\s*demon|demon\s*light|demonio\s*(?:de\s*)?luz|demon\s*(?:de\s*)?luz)\b")
+NOISE_TOKEN_RE = re.compile(
+    r"^(?:\d+\s*lds?|sem\s+nat\s*5?\s*ld|nao\s+especificados?.*|ver\s+fotos?|"
+    r"\d+\s+starters?.*|disponiveis.*|quad\s+ld|x\d+|collab|sw)$"
+)
+
+
+def strip_accents(text: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", text or "") if not unicodedata.combining(c))
+
+
+def normalize_url(url: str | None) -> str:
+    raw = (url or "").strip()
+    if not raw.lower().startswith("http"):
+        return ""
+    parts = urlsplit(raw)
+    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/"), "", ""))
+
+
+def extract_album_url(*texts: str) -> str:
+    for text in texts:
+        m = ALBUM_RE.search(text or "")
+        if m:
+            return normalize_url(m.group(0))
+    return ""
+
+
+def to_num(val) -> int | float | None:
+    if val is None or val == "" or isinstance(val, bool):
+        return None
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return None
+    return int(num) if num.is_integer() else num
+
+
+def to_int(val) -> int | None:
+    num = to_num(val)
+    return int(round(num)) if num is not None else None
+
+
+def get_connection(db_path: Path) -> sqlite3.Connection:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    init_schema(conn)
+    return conn
+
+
+def init_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS anuncios (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            fingerprint TEXT UNIQUE NOT NULL,
+            album_url TEXT DEFAULT '',
+            primeira_vez_visto TEXT,
+            ultima_vez_visto TEXT,
+            data_post TEXT,
+            vezes_visto INTEGER DEFAULT 1,
+            origens TEXT DEFAULT '',
+            vendedores TEXT DEFAULT '',
+            vendedor_principal TEXT DEFAULT '',
+            servidor TEXT DEFAULT '',
+            qtd_lds INTEGER,
+            lds_texto TEXT DEFAULT '',
+            lds_canonicos TEXT DEFAULT '[]',
+            tier_max TEXT DEFAULT '',
+            qtd_tier_s INTEGER DEFAULT 0,
+            tem_lucifer INTEGER DEFAULT 0,
+            preco_brl REAL,
+            preco_inicial_brl REAL,
+            mid_incluso INTEGER DEFAULT 0,
+            obs_preco TEXT DEFAULT '',
+            idioma TEXT DEFAULT 'pt',
+            moeda TEXT DEFAULT 'BRL',
+            swift_max INTEGER,
+            runas_speed TEXT DEFAULT '',
+            pvp_extras TEXT DEFAULT '',
+            estagio TEXT DEFAULT 'Mid',
+            link_post TEXT DEFAULT '',
+            status TEXT DEFAULT 'ativo',
+            discord_notificado INTEGER DEFAULT 0,
+            discord_notificado_preco REAL
+        );
+        CREATE TABLE IF NOT EXISTS anuncio_lds (
+            anuncio_id INTEGER NOT NULL,
+            ld_canonico TEXT NOT NULL,
+            PRIMARY KEY (anuncio_id, ld_canonico),
+            FOREIGN KEY (anuncio_id) REFERENCES anuncios(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS tier_lds (
+            ld_canonico TEXT PRIMARY KEY,
+            tier TEXT NOT NULL,
+            peso INTEGER NOT NULL,
+            aliases TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS historico_precos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            anuncio_id INTEGER NOT NULL,
+            registrado_em TEXT,
+            origem TEXT,
+            vendedor TEXT,
+            preco_brl REAL,
+            obs_preco TEXT,
+            status TEXT,
+            FOREIGN KEY (anuncio_id) REFERENCES anuncios(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS radar_meta (
+            chave TEXT PRIMARY KEY,
+            valor TEXT DEFAULT '',
+            atualizado_em TEXT DEFAULT ''
+        );
+        CREATE TABLE IF NOT EXISTS quarentena (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            hash TEXT UNIQUE NOT NULL,
+            origem TEXT DEFAULT '',
+            vendedor TEXT DEFAULT '',
+            data_post TEXT DEFAULT '',
+            coletado_em TEXT DEFAULT '',
+            texto_bruto TEXT DEFAULT '',
+            link_post TEXT DEFAULT '',
+            motivo TEXT DEFAULT '',
+            resolvido INTEGER DEFAULT 0
+        );
+    """)
+    for name, tier, aliases in DEFAULT_TIERS:
+        conn.execute(
+            "INSERT OR IGNORE INTO tier_lds (ld_canonico, tier, peso, aliases) VALUES (?, ?, ?, ?)",
+            (name, tier, TIER_WEIGHT[tier], aliases),
+        )
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(anuncios)").fetchall()}
+    if "discord_notificado" not in cols:
+        conn.execute("ALTER TABLE anuncios ADD COLUMN discord_notificado INTEGER DEFAULT 0")
+    if "discord_notificado_preco" not in cols:
+        conn.execute("ALTER TABLE anuncios ADD COLUMN discord_notificado_preco REAL")
+    conn.commit()
+
+
+def load_tier_dictionary(conn: sqlite3.Connection) -> tuple[dict[str, str], list[tuple[re.Pattern, str]]]:
+    rows = conn.execute("SELECT ld_canonico, tier, aliases FROM tier_lds").fetchall()
+    tier_map: dict[str, str] = {}
+    alias_pairs: list[tuple[str, str]] = []
+    for row in rows:
+        name = row["ld_canonico"]
+        tier_map[name] = row["tier"]
+        raw_aliases = [a.strip() for a in (row["aliases"] or "").split(",") if a.strip()]
+        if name.lower() not in [a.lower() for a in raw_aliases]:
+            raw_aliases.append(name)
+        for alias in raw_aliases:
+            norm = strip_accents(alias).lower()
+            if norm:
+                alias_pairs.append((norm, name))
+    # Mais longos primeiro evita que aliases curtos capturem pedaços de nomes compostos (ex: Gojo Dark)
+    alias_pairs.sort(key=lambda x: len(x[0]), reverse=True)
+    patterns = [(re.compile(rf"(?<![a-z0-9]){re.escape(a)}(?![a-z0-9])"), canon) for a, canon in alias_pairs]
+    return tier_map, patterns
+
+
+def extract_canonical_lds(lds_texto: str, patterns: list[tuple[re.Pattern, str]]) -> list[str]:
+    norm_text = strip_accents(lds_texto).lower()
+    if any(p in norm_text for p in ("4 starters", "disponiveis", "nao especificados", "sem nat 5 ld", "8 lds (4 dark")):
+        # Lista multi-conta ou anônima: extrai apenas nomes explícitos sem fragmentar ruído
+        pass
+    found: set[str] = set()
+    masked = norm_text
+    for pat, canon in patterns:
+        if pat.search(masked):
+            found.add(canon)
+            masked = pat.sub(" ", masked)
+
+    if not found and not re.search(r"nao\s+especificad|sem\s+nat|starters?|disponiveis", norm_text):
+        for chunk in re.split(r"[,+/\n;]|(?:\s+-\s+)", lds_texto or ""):
+            c_norm = strip_accents(chunk).strip().lower()
+            if not c_norm or len(c_norm) < 3 or NOISE_TOKEN_RE.match(c_norm):
+                continue
+            found.add(chunk.strip().title())
+    return sorted(found)
+
+
+def evaluate_lds_meta(canon_lds: list[str], lds_texto: str, qtd_lds: int | None, tier_map: dict[str, str]) -> tuple[str, int, bool]:
+    best_rank = 0
+    tier_max = ""
+    qtd_tier_s = 0
+    for ld in canon_lds:
+        t = tier_map.get(ld, "B")
+        if t in ("S+", "S"):
+            qtd_tier_s += 1
+        if TIER_RANK.get(t, 0) > best_rank:
+            best_rank = TIER_RANK[t]
+            tier_max = t
+    if not tier_max and qtd_lds and qtd_lds > 0:
+        tier_max = "B"
+    has_luci = ("Lucifer" in canon_lds) or bool(LUCIFER_FALLBACK_RE.search(strip_accents(lds_texto).lower()))
+    return tier_max, qtd_tier_s, has_luci
+
+
+def infer_stage(lds_texto: str, pvp_extras: str, swift_max: int | None) -> str:
+    hay = strip_accents(f"{lds_texto} {pvp_extras}").lower()
+    if swift_max is not None and swift_max >= 220:
+        return "Endgame"
+    if any(k in hay for k in ("endgame", "torneio", "arena g1", "arena g2", "arena g3", "rta g")):
+        return "Endgame"
+    if any(k in hay for k in ("starter", "started", "faimon", "mega sumon", "mega summon")):
+        return "Starter"
+    return "Mid"
+
+
+def norm_server(srv: str) -> str:
+    s = strip_accents(srv).strip().lower()
+    if not s or "nao informado" in s:
+        return ""
+    if s in ("gb", "global"):
+        return "global"
+    if "asia" in s:
+        return "asia"
+    if "eur" in s or s == "eu":
+        return "europa"
+    return s
+
+
+def servers_compatible(s1: str, s2: str) -> bool:
+    n1, n2 = norm_server(s1), norm_server(s2)
+    return (not n1) or (not n2) or (n1 == n2)
+
+
+def norm_vendor(v: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", strip_accents(v).lower())
+
+
+def same_vendor(vendedores_csv: str, vendedor: str) -> bool:
+    nv = norm_vendor(vendedor)
+    if not nv:
+        return False
+    return any(norm_vendor(x) == nv for x in vendedores_csv.split("|") if x.strip())
+
+
+def merge_csv_field(existing_csv: str, new_val: str) -> str:
+    items = [x.strip() for x in existing_csv.split("|") if x.strip()]
+    val = (new_val or "").strip()
+    if val and val.lower() not in [i.lower() for i in items]:
+        items.append(val)
+    return " | ".join(items)
+
+
+def find_matching_account(
+    conn: sqlite3.Connection,
+    album_url: str,
+    link_post: str,
+    canon_lds: list[str],
+    servidor: str,
+    vendedor: str,
+    swift_max: int | None,
+    preco_brl: int | float | None,
+    qtd_lds: int | None,
+    obs_preco: str,
+    lds_texto: str = "",
+) -> sqlite3.Row | None:
+    if album_url:
+        row = conn.execute("SELECT * FROM anuncios WHERE album_url = ? LIMIT 1", (album_url,)).fetchone()
+        if row:
+            return row
+    if link_post:
+        candidates = conn.execute("SELECT * FROM anuncios WHERE link_post = ?", (link_post,)).fetchall()
+        c_set = set(canon_lds)
+        norm_lt = strip_accents(lds_texto).strip().lower()
+        for row in candidates:
+            if album_url and row["album_url"] and row["album_url"] != album_url:
+                continue
+            if qtd_lds is not None and row["qtd_lds"] is not None and row["qtd_lds"] != qtd_lds:
+                continue
+            row_lds = _parse_canon_lds(row["lds_canonicos"])
+            if c_set and row_lds:
+                overlap = len(c_set & set(row_lds))
+                if overlap >= max(1, int(min(len(c_set), len(row_lds)) * 0.5)):
+                    return row
+                continue
+            if c_set or row_lds:
+                continue
+            r_lt = strip_accents(row["lds_texto"] or "").strip().lower()
+            if norm_lt and r_lt and norm_lt == r_lt:
+                return row
+            if preco_brl is not None and row["preco_brl"] is not None:
+                if abs(preco_brl - row["preco_brl"]) / max(preco_brl, row["preco_brl"], 1) <= 0.35:
+                    return row
+
+    canon_json = json.dumps(canon_lds, ensure_ascii=False)
+    if len(canon_lds) >= 3:
+        candidates = conn.execute("SELECT * FROM anuncios WHERE lds_canonicos = ?", (canon_json,)).fetchall()
+        for row in candidates:
+            if album_url and row["album_url"] and row["album_url"] != album_url:
+                continue
+            if servers_compatible(row["servidor"], servidor):
+                return row
+
+    if len(canon_lds) == 2:
+        candidates = conn.execute("SELECT * FROM anuncios WHERE lds_canonicos = ?", (canon_json,)).fetchall()
+        for row in candidates:
+            if album_url and row["album_url"] and row["album_url"] != album_url:
+                continue
+            if not servers_compatible(row["servidor"], servidor):
+                continue
+            if same_vendor(row["vendedores"], vendedor):
+                return row
+            if swift_max is not None and row["swift_max"] == swift_max:
+                return row
+            r_price = row["preco_brl"]
+            if preco_brl and r_price and abs(preco_brl - r_price) / max(preco_brl, r_price) <= 0.25:
+                return row
+
+    # Deduplicação cross-vendedor por texto específico idêntico (revendedores diferentes anunciando a mesma conta)
+    norm_lt = re.sub(r"\s+", " ", strip_accents(lds_texto).strip().lower())
+    generic_lt = any(g in norm_lt for g in ("ver album", "ver fotos", "nao especificado", "starters"))
+    if len(norm_lt) >= 18 and not generic_lt:
+        candidates = conn.execute("SELECT * FROM anuncios WHERE lower(lds_texto) = ? OR lds_texto = ?", (norm_lt, lds_texto.strip())).fetchall()
+        for row in candidates:
+            if album_url and row["album_url"] and row["album_url"] != album_url:
+                continue
+            if not servers_compatible(row["servidor"], servidor):
+                continue
+            r_price = row["preco_brl"]
+            if preco_brl is not None and r_price is not None and max(preco_brl, r_price) > 0:
+                if abs(preco_brl - r_price) / max(preco_brl, r_price) <= 0.15:
+                    return row
+            elif preco_brl is None and r_price is None:
+                return row
+
+    # Fallback para posts sem LDs nomeados ou com 0-1 LD
+    candidates = conn.execute("SELECT * FROM anuncios WHERE lds_canonicos = ?", (canon_json,)).fetchall()
+    for row in candidates:
+        if album_url and row["album_url"] and row["album_url"] != album_url:
+            continue
+        if not servers_compatible(row["servidor"], servidor):
+            continue
+        if not same_vendor(row["vendedores"], vendedor):
+            continue
+        if (row["qtd_lds"] or 0) != (qtd_lds or 0):
+            continue
+        if preco_brl is not None and row["preco_brl"] is not None:
+            if abs(preco_brl - row["preco_brl"]) / max(preco_brl, row["preco_brl"], 1) <= 0.35:
+                return row
+        elif (row["obs_preco"] or "").strip().lower() == obs_preco.strip().lower():
+            return row
+    return None
+
+
+def make_fingerprint(album_url: str, link_post: str, canon_lds: list[str], vendedor: str, servidor: str, qtd_lds: int | None, preco_brl, obs_preco: str, lds_texto: str = "") -> str:
+    if album_url:
+        return f"album:{album_url}"
+    if link_post:
+        ld_part = "|".join(canon_lds) if canon_lds else re.sub(r"[^a-z0-9]", "", strip_accents(lds_texto or obs_preco).lower())[:20]
+        return f"link:{link_post}:{qtd_lds or 0}:{ld_part}"
+    if len(canon_lds) >= 3:
+        return f"lds3:{norm_server(servidor)}:{'|'.join(canon_lds)}"
+    p_part = str(preco_brl if preco_brl is not None else obs_preco).strip().lower()
+    return f"sig:{norm_vendor(vendedor)}:{norm_server(servidor)}:{qtd_lds or 0}:{'|'.join(canon_lds)}:{p_part}"
+
+
+def detect_mid_incluso(item: dict, obs_preco: str) -> bool:
+    if bool(item.get("mid_incluso")):
+        return True
+    hay = strip_accents(f"{obs_preco} {item.get('preco_texto') or ''}").lower()
+    return any(k in hay for k in ("mid incluso", "com mid incluso", "ja com mid"))
+
+
+def is_foreign(item: dict, preco_brl, obs_preco: str) -> bool:
+    idioma = str(item.get("idioma") or "").strip().lower()
+    moeda = str(item.get("moeda") or "").strip().upper()
+    if idioma and not idioma.startswith("pt"):
+        return True
+    if moeda and moeda != "BRL":
+        return True
+    if moeda == "BRL" and idioma.startswith("pt"):
+        return False
+    obs_l = obs_preco.lower()
+    return preco_brl is None and bool(re.search(r"(?<![a-z])\$|\busd\b|moeda externa|best offer|d[oó]lar", obs_l))
+
+
+def sync_tiers_from_rows(conn: sqlite3.Connection, tier_rows: list[tuple[str, str, str]]) -> None:
+    """Sincroniza edições manuais feitas pelo usuário na aba Tiers_LD do Excel."""
+    for ld_name, tier, aliases in tier_rows:
+        name = (ld_name or "").strip()
+        t = (tier or "B").strip().upper()
+        if not name or t not in TIER_WEIGHT:
+            continue
+        conn.execute(
+            """INSERT INTO tier_lds (ld_canonico, tier, peso, aliases) VALUES (?, ?, ?, ?)
+               ON CONFLICT(ld_canonico) DO UPDATE SET tier=excluded.tier, peso=excluded.peso, aliases=excluded.aliases""",
+            (name, t, TIER_WEIGHT[t], (aliases or name.lower()).strip()),
+        )
+    conn.commit()
+    recompute_all_tiers(conn)
+
+
+def recompute_all_tiers(conn: sqlite3.Connection) -> None:
+    tier_map, patterns = load_tier_dictionary(conn)
+    rows = conn.execute("SELECT id, lds_texto, qtd_lds FROM anuncios").fetchall()
+    for row in rows:
+        canon_lds = extract_canonical_lds(row["lds_texto"] or "", patterns)
+        tier_max, qtd_tier_s, has_luci = evaluate_lds_meta(canon_lds, row["lds_texto"] or "", row["qtd_lds"], tier_map)
+        conn.execute(
+            "UPDATE anuncios SET lds_canonicos = ?, tier_max = ?, qtd_tier_s = ?, tem_lucifer = ? WHERE id = ?",
+            (json.dumps(canon_lds, ensure_ascii=False), tier_max, qtd_tier_s, int(has_luci), row["id"]),
+        )
+        conn.execute("DELETE FROM anuncio_lds WHERE anuncio_id = ?", (row["id"],))
+        for ld in canon_lds:
+            conn.execute("INSERT OR IGNORE INTO anuncio_lds (anuncio_id, ld_canonico) VALUES (?, ?)", (row["id"], ld))
+    conn.commit()
+
+
+def list_tiers(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return conn.execute("SELECT ld_canonico, tier, aliases FROM tier_lds ORDER BY peso DESC, ld_canonico ASC").fetchall()
+
+
+def row_is_foreign(row: dict) -> bool:
+    moeda = str(row.get("moeda") or "").strip().upper()
+    idioma = str(row.get("idioma") or "").strip().lower()
+    if moeda and moeda != "BRL":
+        return True
+    if idioma and not idioma.startswith("pt"):
+        return True
+    return row.get("preco_brl") is None and "[DÓLAR / GRINGO]" in str(row.get("obs_preco") or "").upper()
+
+
+def _parse_canon_lds(raw_canon) -> list[str]:
+    if isinstance(raw_canon, list):
+        return [str(x) for x in raw_canon if x]
+    if isinstance(raw_canon, str) and raw_canon.strip():
+        try:
+            parsed = json.loads(raw_canon)
+            if isinstance(parsed, list):
+                return [str(x) for x in parsed if x]
+        except Exception:
+            pass
+    return []
+
+
+def evaluate_alert(row: dict, is_bargain: bool = False) -> dict:
+    """Classifica prioridade e alerta (@everyone ou silencioso) segundo o range de compra do usuário."""
+    foreign = row_is_foreign(row)
+    p_now = to_num(row.get("preco_brl"))
+    p_ini = to_num(row.get("preco_inicial_brl"))
+    is_drop = (p_ini is not None and p_now is not None and p_now < p_ini)
+    drop_pct = ((p_ini - p_now) / p_ini) if (is_drop and p_ini and p_ini > 0) else 0.0
+
+    canon_lds = _parse_canon_lds(row.get("lds_canonicos"))
+    qtd_lds = to_int(row.get("qtd_lds"))
+    eff_lds = qtd_lds if qtd_lds is not None else len(canon_lds)
+    luci = bool(row.get("tem_lucifer"))
+    qtd_tier_s = to_int(row.get("qtd_tier_s")) or 0
+    swift_max = to_int(row.get("swift_max"))
+
+    if foreign:
+        return {
+            "urgent": False,
+            "mention": "",
+            "tier": "lucifer_usd" if luci else "foreign",
+            "rank": 7 if luci else 8,
+        }
+
+    # Conta com apenas 1 LD (mesmo Lúcifer) nunca dá @everyone pela margem baixa no PlayerAuctions
+    if eff_lds == 1:
+        if is_drop:
+            return {"urgent": False, "mention": "", "tier": "drop_silent", "rank": 5}
+        if swift_max is not None and swift_max >= 225:
+            return {"urgent": False, "mention": "", "tier": "swift", "rank": 5}
+        return {"urgent": False, "mention": "", "tier": "normal", "rank": 6}
+
+    # Tier 0: Jackpot Lúcifer + 3+ LDs (até R$ 2.000)
+    if luci and eff_lds >= 3 and (p_now is None or p_now <= 2000):
+        mention = "@everyone 👑🔥 JACKPOT LÚCIFER BAIXOU DE PREÇO!" if is_drop else "@everyone 👑🔥 JACKPOT: LÚCIFER + 3+ LDs!"
+        return {"urgent": True, "mention": mention, "tier": "jackpot", "rank": 1}
+
+    # Tier 1: Duo Premium (2 LDs com Lúcifer OU 2x Tier S/S+)
+    if eff_lds == 2 and (p_now is None or p_now <= 1000) and (luci or qtd_tier_s >= 2):
+        return {
+            "urgent": True,
+            "mention": "@everyone 🔥 DUO PREMIUM (LÚCIFER / 2x TIER S)!",
+            "tier": "duo_premium",
+            "rank": 2,
+        }
+
+    # Tier 2: Alvo direto no range de compra (<= R$ 1.000)
+    in_target = (
+        p_now is not None
+        and p_now <= 1000
+        and eff_lds >= 3
+        and (
+            (eff_lds == 3 and (p_now <= 200 or (p_now <= 250 and qtd_tier_s >= 1)))
+            or (eff_lds == 4 and (p_now <= 300 or (p_now <= 350 and qtd_tier_s >= 1)))
+            or (eff_lds == 5 and p_now <= 400)
+            or (eff_lds == 6 and p_now <= 900)
+            or (eff_lds >= 7 and p_now <= 1000)
+        )
+    )
+    if in_target:
+        return {
+            "urgent": True,
+            "mention": "@everyone 💎 ALVO DE COMPRA NO RANGE!",
+            "tier": "target",
+            "rank": 3,
+        }
+
+    # Tiers 3 & 4: Pechincha estatística ou queda >=15% dentro do range elegível (<= R$ 1.000)
+    eligible_price_alert = (
+        p_now is not None
+        and p_now <= 1000
+        and (eff_lds >= 3 or (eff_lds == 2 and (luci or qtd_tier_s >= 2)))
+    )
+    if is_bargain and eligible_price_alert:
+        return {
+            "urgent": True,
+            "mention": "@everyone 💎 PECHINCHA ABAIXO DO MERCADO!",
+            "tier": "bargain",
+            "rank": 4,
+        }
+    if is_drop and drop_pct >= 0.15 and eligible_price_alert:
+        return {
+            "urgent": True,
+            "mention": "@everyone 📉 QUEDA DE PREÇO NO RANGE!",
+            "tier": "drop",
+            "rank": 4,
+        }
+
+    if is_drop:
+        return {"urgent": False, "mention": "", "tier": "drop_silent", "rank": 5}
+    if swift_max is not None and swift_max >= 225:
+        return {"urgent": False, "mention": "", "tier": "swift", "rank": 5}
+    return {"urgent": False, "mention": "", "tier": "normal", "rank": 6}
+
+
+def _bucket_keys(servidor: str, qtd_lds: int | None, swift_max: int | None) -> tuple[str, str, str]:
+    ns = norm_server(servidor)
+    srv_b = "Global" if ns == "global" else "Europa" if ns == "europa" else "Ásia" if ns == "asia" else "Outros/N/I"
+    q = qtd_lds if qtd_lds is not None else -1
+    ld_b = "N/I" if q < 0 else "0" if q == 0 else "1" if q == 1 else "2" if q == 2 else "3" if q == 3 else "4" if q == 4 else "5-6" if q <= 6 else "7+"
+    sw_b = "Swift 225+" if (swift_max is not None and swift_max >= 225) else "Normal"
+    return srv_b, ld_b, sw_b
+
+
+def _percentile(sorted_vals: list[float], pct: float) -> float:
+    if len(sorted_vals) == 1:
+        return sorted_vals[0]
+    pos = (len(sorted_vals) - 1) * pct
+    lo = int(pos)
+    hi = min(lo + 1, len(sorted_vals) - 1)
+    return sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * (pos - lo)
+
+
+def _clean_mean(sorted_vals: list[float]) -> tuple[int, int]:
+    """Calcula média removendo extremos via cerca de Tukey (1,5x IQR) ou apara de 10% quando IQR=0."""
+    if not sorted_vals:
+        return 0, 0
+    if len(sorted_vals) < 4:
+        return round(statistics.mean(sorted_vals)), 0
+    q1 = _percentile(sorted_vals, 0.25)
+    q3 = _percentile(sorted_vals, 0.75)
+    iqr = q3 - q1
+    if iqr > 0:
+        lo, hi = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+        trimmed = [v for v in sorted_vals if lo <= v <= hi]
+    else:
+        cut = max(1, len(sorted_vals) // 10) if len(sorted_vals) >= 10 else 0
+        trimmed = sorted_vals[cut : len(sorted_vals) - cut] if cut else sorted_vals
+    if not trimmed:
+        trimmed = sorted_vals
+    return round(statistics.mean(trimmed)), len(sorted_vals) - len(trimmed)
+
+
+def compute_market_detailed(conn: sqlite3.Connection) -> dict:
+    """Calcula faixas (Mediana P50 / P25 / Média), tabela detalhada por Qtd de LDs e avaliação por anúncio."""
+    rows = conn.execute("SELECT * FROM anuncios").fetchall()
+    buckets: dict[tuple[str, str, str], list[float]] = {}
+    ld_groups: dict[tuple[str, str], list[tuple[float, int]]] = {}
+
+    for row in rows:
+        if row["moeda"] != "BRL" or row["preco_brl"] is None or row["preco_brl"] <= 0 or row["status"] != "ativo":
+            continue
+        price = float(row["preco_brl"])
+        bkey = _bucket_keys(row["servidor"], row["qtd_lds"], row["swift_max"])
+        buckets.setdefault(bkey, []).append(price)
+
+        q = row["qtd_lds"]
+        if q is not None and q >= 0:
+            ld_label = "10+" if q >= 10 else str(q)
+            for srv_key in (bkey[0], "Todos"):
+                ld_groups.setdefault((srv_key, ld_label), []).append((price, q))
+
+    bucket_stats: dict[tuple[str, str, str], dict] = {}
+    summary_rows: list[dict] = []
+    for bkey, vals in sorted(buckets.items()):
+        svals = sorted(vals)
+        media_limpa, outliers_rem = _clean_mean(svals)
+        st = {
+            "servidor": bkey[0],
+            "faixa_lds": bkey[1],
+            "faixa_swift": bkey[2],
+            "amostras": len(svals),
+            "min": round(svals[0]),
+            "p25": round(_percentile(svals, 0.25)),
+            "p50": round(statistics.median(svals)),
+            "media": media_limpa,
+            "outliers_removidos": outliers_rem,
+            "max": round(svals[-1]),
+            "status": "Ativo" if len(svals) >= 10 else f"Coletando ({len(svals)}/10)",
+        }
+        bucket_stats[bkey] = st
+        summary_rows.append(st)
+
+    ld_table: list[dict] = []
+    for (srv_key, ld_label), pairs in sorted(
+        ld_groups.items(),
+        key=lambda x: (x[0][0], 10 if x[0][1] == "10+" else int(x[0][1])),
+    ):
+        svals = sorted(p for p, _ in pairs)
+        p50_val = round(statistics.median(svals))
+        media_limpa, outliers_rem = _clean_mean(svals)
+        r_ld_vals = [p / q for p, q in pairs if q >= 1]
+        r_por_ld_p50 = round(statistics.median(r_ld_vals)) if r_ld_vals else None
+        ld_table.append({
+            "servidor": srv_key,
+            "ld_label": ld_label,
+            "ld_sort": 10 if ld_label == "10+" else int(ld_label),
+            "amostras": len(svals),
+            "min": round(svals[0]),
+            "p25": round(_percentile(svals, 0.25)),
+            "p50": p50_val,
+            "media": media_limpa,
+            "outliers_removidos": outliers_rem,
+            "max": round(svals[-1]),
+            "r_por_ld_p50": r_por_ld_p50,
+        })
+
+    evals: dict[int, tuple[str, bool]] = {}
+    eval_details: dict[int, dict] = {}
+    for row in rows:
+        aid = row["id"]
+        if row["moeda"] != "BRL" or row["preco_brl"] is None or row["preco_brl"] <= 0:
+            evals[aid] = ("", False)
+            eval_details[aid] = {"vs_mercado": "", "is_bargain": False, "pct_vs_p50": None, "p50_ref": None, "bucket_samples": 0}
+            continue
+        bkey = _bucket_keys(row["servidor"], row["qtd_lds"], row["swift_max"])
+        st = bucket_stats.get(bkey)
+        if not st or st["amostras"] < 10:
+            cnt = st["amostras"] if st else 0
+            msg = f"Coletando base ({cnt}/10)"
+            evals[aid] = (msg, False)
+            eval_details[aid] = {"vs_mercado": msg, "is_bargain": False, "pct_vs_p50": None, "p50_ref": None, "bucket_samples": cnt}
+            continue
+        p50 = st["p50"]
+        pct_exact = (float(row["preco_brl"]) - p50) / p50 * 100
+        pct = round(pct_exact)
+        p50_txt = f"R$ {p50:,}".replace(",", ".")
+        if pct <= -30:
+            msg, is_b = f"🔥 {pct}% vs Mediana ({p50_txt})", True
+        elif pct <= -15:
+            msg, is_b = f"💎 {pct}% abaixo (P50: {p50_txt})", False
+        elif pct <= 15:
+            msg, is_b = f"✅ Na faixa (P50: {p50_txt})", False
+        else:
+            msg, is_b = f"🔺 +{pct}% acima (P50: {p50_txt})", False
+        evals[aid] = (msg, is_b)
+        eval_details[aid] = {
+            "vs_mercado": msg,
+            "is_bargain": is_b,
+            "pct_vs_p50": round(pct_exact, 1),
+            "p50_ref": p50,
+            "bucket_samples": st["amostras"],
+        }
+
+    return {"summary_buckets": summary_rows, "ld_table": ld_table, "evals": evals, "eval_details": eval_details}
+
+
+def compute_market_stats(conn: sqlite3.Connection) -> tuple[list[dict], dict[int, tuple[str, bool]]]:
+    """Calcula estatísticas não-lineares por faixa (Mediana P50 / P25) e avalia cada anúncio."""
+    res = compute_market_detailed(conn)
+    return res["summary_buckets"], res["evals"]
+
+
+def upsert_posts(conn: sqlite3.Connection, posts: list[dict], default_origem: str = "Facebook") -> dict:
+    """Insere ou funde anúncios cross-platform e retorna contadores e alertas."""
+    tier_map, patterns = load_tier_dictionary(conn)
+    now_str = datetime.now().strftime("%d/%m/%Y %H:%M")
+    added = merged = price_drops = 0
+    touched_ids: set[int] = set()
+    alert_lucifer_ids: set[int] = set()
+
+    for item in posts:
+        origem = str(item.get("origem") or default_origem).strip() or default_origem
+        vendedor = str(item.get("vendedor") or "").strip()
+        servidor = str(item.get("servidor") or "Não informado").strip() or "Não informado"
+        lds_texto = str(item.get("lds") or "").strip()
+        qtd_lds = to_int(item.get("qtd_lds"))
+        preco_brl = to_num(item.get("preco_brl"))
+        swift_max = to_int(item.get("swift_max"))
+        runas_speed = str(item.get("runas_speed") or "").strip()
+        pvp_extras = str(item.get("pvp_extras") or item.get("extras") or "").strip()
+        data_post = str(item.get("data_post") or "").strip()
+        coletado_em = str(item.get("coletado_em") or now_str).strip()
+        obs_raw = str(item.get("obs_preco") or item.get("preco_texto") or "").strip()
+        mid_incluso = detect_mid_incluso(item, obs_raw)
+        foreign = is_foreign(item, preco_brl, obs_raw)
+        idioma = str(item.get("idioma") or ("en" if foreign else "pt")).strip().lower()
+        moeda = str(item.get("moeda") or ("USD" if foreign else "BRL")).strip().upper()
+        link_post = normalize_url(item.get("link_post"))
+        album_url = extract_album_url(pvp_extras, link_post, lds_texto)
+        status = str(item.get("status") or "ativo").strip().lower()
+        estagio = str(item.get("estagio") or infer_stage(lds_texto, pvp_extras, swift_max)).strip()
+
+        if mid_incluso and "mid incluso" not in strip_accents(obs_raw).lower():
+            obs_preco = f"MID INCLUSO | {obs_raw}" if obs_raw else "MID INCLUSO"
+        elif not mid_incluso and not foreign and preco_brl is not None:
+            obs_preco = str(item.get("obs_preco") or "").strip()
+        else:
+            obs_preco = obs_raw
+
+        canon_lds = extract_canonical_lds(lds_texto, patterns)
+        tier_max, qtd_tier_s, has_luci = evaluate_lds_meta(canon_lds, lds_texto, qtd_lds, tier_map)
+        if has_luci and foreign and "[DÓLAR / GRINGO]" not in obs_preco.upper():
+            obs_preco = f"[DÓLAR / GRINGO] {obs_preco}".strip()
+
+        existing = find_matching_account(
+            conn, album_url, link_post, canon_lds, servidor, vendedor, swift_max, preco_brl, qtd_lds, obs_preco, lds_texto=lds_texto
+        )
+        if existing:
+            merged += 1
+            aid = existing["id"]
+            new_origens = merge_csv_field(existing["origens"], origem)
+            new_vendedores = merge_csv_field(existing["vendedores"], vendedor)
+            new_srv = existing["servidor"] if norm_server(existing["servidor"]) else servidor
+            new_swift = max(x for x in (existing["swift_max"], swift_max) if x is not None) if (existing["swift_max"] is not None or swift_max is not None) else None
+            new_runas = runas_speed if len(runas_speed) > len(existing["runas_speed"] or "") else existing["runas_speed"]
+            new_pvp = pvp_extras if len(pvp_extras) > len(existing["pvp_extras"] or "") else existing["pvp_extras"]
+            new_album = existing["album_url"] or album_url
+            new_link = existing["link_post"] or link_post
+
+            old_p = to_num(existing["preco_brl"])
+            p_ini = to_num(existing["preco_inicial_brl"]) or old_p
+            final_p = old_p
+            final_obs = existing["obs_preco"] or obs_preco
+            reset_discord = 0
+            if preco_brl is not None and old_p is None:
+                final_p = preco_brl
+                p_ini = p_ini or preco_brl
+                conn.execute(
+                    "INSERT INTO historico_precos (anuncio_id, registrado_em, origem, vendedor, preco_brl, obs_preco, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (aid, coletado_em, origem, vendedor, preco_brl, obs_preco, status),
+                )
+            elif preco_brl is not None and old_p is not None and preco_brl != old_p:
+                final_p = preco_brl
+                conn.execute(
+                    "INSERT INTO historico_precos (anuncio_id, registrado_em, origem, vendedor, preco_brl, obs_preco, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (aid, coletado_em, origem, vendedor, preco_brl, obs_preco, status),
+                )
+                if preco_brl < old_p:
+                    price_drops += 1
+                    reset_discord = 1
+                    touched_ids.add(aid)
+                    if has_luci:
+                        alert_lucifer_ids.add(aid)
+                    if p_ini and preco_brl < p_ini:
+                        ini_txt = f"R$ {int(p_ini):,}".replace(",", ".")
+                        drop_tag = f"📉 Baixou de {ini_txt}"
+                        cleaned_obs = re.sub(r'📉 Baixou de [^|]+\|?\s*', '', final_obs).strip()
+                        final_obs = f"{drop_tag} | {cleaned_obs}" if cleaned_obs else drop_tag
+
+            conn.execute(
+                """UPDATE anuncios SET ultima_vez_visto=?, data_post=?, vezes_visto=vezes_visto+1, origens=?,
+                   vendedores=?, servidor=?, swift_max=?, runas_speed=?, pvp_extras=?, album_url=?, link_post=?,
+                   preco_brl=?, preco_inicial_brl=?, obs_preco=?, mid_incluso=MAX(mid_incluso, ?), status=?,
+                   discord_notificado=CASE WHEN ? THEN 0 ELSE discord_notificado END WHERE id=?""",
+                (
+                    coletado_em, data_post or existing["data_post"], new_origens, new_vendedores, new_srv,
+                    new_swift, new_runas, new_pvp, new_album, new_link, final_p, p_ini, final_obs, int(mid_incluso),
+                    status, reset_discord, aid,
+                ),
+            )
+        else:
+            fp = make_fingerprint(album_url, link_post, canon_lds, vendedor, servidor, qtd_lds, preco_brl, obs_preco, lds_texto=lds_texto)
+            # Evita colisão de fingerprint sintético caso já exista por outro fallback
+            if conn.execute("SELECT 1 FROM anuncios WHERE fingerprint = ?", (fp,)).fetchone():
+                fp = f"{fp}:{datetime.now().timestamp()}"
+            cur = conn.execute(
+                """INSERT INTO anuncios (
+                    fingerprint, album_url, primeira_vez_visto, ultima_vez_visto, data_post, vezes_visto,
+                    origens, vendedores, vendedor_principal, servidor, qtd_lds, lds_texto, lds_canonicos,
+                    tier_max, qtd_tier_s, tem_lucifer, preco_brl, preco_inicial_brl, mid_incluso, obs_preco,
+                    idioma, moeda, swift_max, runas_speed, pvp_extras, estagio, link_post, status
+                ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    fp, album_url, coletado_em, coletado_em, data_post, origem, vendedor, vendedor, servidor,
+                    qtd_lds, lds_texto, json.dumps(canon_lds, ensure_ascii=False), tier_max, qtd_tier_s,
+                    int(has_luci), preco_brl, preco_brl, int(mid_incluso), obs_preco, idioma, moeda,
+                    swift_max, runas_speed, pvp_extras, estagio, link_post, status,
+                ),
+            )
+            aid = cur.lastrowid
+            for ld in canon_lds:
+                conn.execute("INSERT OR IGNORE INTO anuncio_lds (anuncio_id, ld_canonico) VALUES (?, ?)", (aid, ld))
+            conn.execute(
+                "INSERT INTO historico_precos (anuncio_id, registrado_em, origem, vendedor, preco_brl, obs_preco, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (aid, coletado_em, origem, vendedor, preco_brl, obs_preco, status),
+            )
+            added += 1
+            touched_ids.add(aid)
+            if has_luci:
+                alert_lucifer_ids.add(aid)
+
+    conn.commit()
+    _, evals = compute_market_stats(conn)
+    new_alerts: list[dict] = []
+    new_lucifers: list[dict] = []
+    new_bargains: list[dict] = []
+    for aid in sorted(touched_ids):
+        msg, is_bargain = evals.get(aid, ("", False))
+        rec = dict(conn.execute("SELECT * FROM anuncios WHERE id = ?", (aid,)).fetchone())
+        alert = evaluate_alert(rec, is_bargain=is_bargain)
+        if alert["urgent"]:
+            rec["vs_mercado"] = msg
+            rec["alert_tier"] = alert["tier"]
+            new_alerts.append(rec)
+            if rec["tem_lucifer"]:
+                new_lucifers.append(rec)
+            else:
+                new_bargains.append(rec)
+
+    total = conn.execute("SELECT COUNT(*) FROM anuncios").fetchone()[0]
+    return {
+        "added": added,
+        "merged": merged,
+        "price_drops": price_drops,
+        "total": total,
+        "new_alerts": new_alerts,
+        "new_lucifers": new_lucifers,
+        "new_bargains": new_bargains,
+    }
+
+
+def _parse_dt(s: str) -> datetime:
+    try:
+        return datetime.strptime((s or "").strip(), "%d/%m/%Y %H:%M")
+    except ValueError:
+        return datetime.min
+
+
+def _parse_age_min(data_post: str) -> int:
+    s = strip_accents(data_post).lower()
+    if "agora" in s or "just" in s:
+        return 0
+    m = re.search(r"(\d+)\s*(min|m|h|d)\b", s)
+    if not m:
+        return 99999
+    val, unit = int(m.group(1)), m.group(2)
+    return val * (60 if unit == "h" else 1440 if unit == "d" else 1)
+
+
+def dump_recent(conn: sqlite3.Connection, limit: int) -> list[dict]:
+    rows = conn.execute("SELECT id, ultima_vez_visto, data_post, vendedor_principal, lds_texto, preco_brl FROM anuncios").fetchall()
+    ordered = sorted(rows, key=lambda r: (_parse_dt(r["ultima_vez_visto"]), -_parse_age_min(r["data_post"]), r["id"]), reverse=True)
+    return [{"vendedor": r["vendedor_principal"], "lds": r["lds_texto"], "preco_brl": to_num(r["preco_brl"])} for r in ordered[:limit]]
+
+
+def export_tiers_json(conn: sqlite3.Connection, json_path: Path) -> None:
+    """Exporta tiers para JSON editável no Bloco de Notas."""
+    rows = list_tiers(conn)
+    data = [{"ld": r["ld_canonico"], "tier": r["tier"], "aliases": r["aliases"]} for r in rows]
+    json_path.parent.mkdir(parents=True, exist_ok=True)
+    json_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def sync_tiers_from_json(conn: sqlite3.Connection, json_path: Path) -> None:
+    """Sincroniza edições manuais de tiers_ld.json com o banco SQLite."""
+    if not json_path.exists():
+        return
+    data = json.loads(json_path.read_text(encoding="utf-8-sig"))
+    if not isinstance(data, list):
+        return
+    rows = [(str(x.get("ld") or ""), str(x.get("tier") or "B"), str(x.get("aliases") or "")) for x in data if isinstance(x, dict)]
+    if rows:
+        sync_tiers_from_rows(conn, rows)
+
+
+def get_pending_discord_accounts(conn: sqlite3.Connection, limit: int | None = None) -> list[dict]:
+    """Retorna contas ativas ainda não enviadas ao Discord (ou com queda de preço)."""
+    _, evals = compute_market_stats(conn)
+    rows = conn.execute("SELECT * FROM anuncios WHERE status='ativo' AND COALESCE(discord_notificado, 0)=0 ORDER BY id ASC").fetchall()
+    out = []
+    for row in rows:
+        d = dict(row)
+        msg, is_bargain = evals.get(row["id"], ("", False))
+        d["vs_mercado"] = msg
+        d["is_bargain"] = is_bargain
+        out.append(d)
+    return out[:limit] if limit is not None else out
+
+
+def mark_discord_sent(conn: sqlite3.Connection, items: list[tuple[int, float | None]]) -> None:
+    for aid, preco in items:
+        conn.execute("UPDATE anuncios SET discord_notificado=1, discord_notificado_preco=? WHERE id=?", (preco, aid))
+    conn.commit()
+
+
+def mark_all_discord_sent(conn: sqlite3.Connection) -> int:
+    cur = conn.execute("UPDATE anuncios SET discord_notificado=1, discord_notificado_preco=preco_brl WHERE COALESCE(discord_notificado, 0)=0")
+    conn.commit()
+    return cur.rowcount
+
+
+def get_meta(conn: sqlite3.Connection, chave: str, default: str = "") -> str:
+    """Lê valor salvo em radar_meta ou retorna default."""
+    row = conn.execute("SELECT valor FROM radar_meta WHERE chave=?", (chave,)).fetchone()
+    return row["valor"] if row and row["valor"] is not None else default
+
+
+def set_meta(conn: sqlite3.Connection, chave: str, valor: str) -> None:
+    """Atualiza chave em radar_meta com timestamp atual."""
+    now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    conn.execute(
+        "INSERT INTO radar_meta (chave, valor, atualizado_em) VALUES (?, ?, ?) "
+        "ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor, atualizado_em=excluded.atualizado_em",
+        (chave, valor, now_s),
+    )
+    conn.commit()
+
+
+def get_known_fb_links(conn: sqlite3.Connection, limit: int = 300) -> set[str]:
+    """Retorna URLs normalizadas de posts recentes do Facebook para parada antecipada."""
+    rows = conn.execute(
+        "SELECT link_post FROM anuncios WHERE origens LIKE '%Facebook%' AND link_post LIKE '%facebook.com%' ORDER BY id DESC LIMIT ?",
+        (limit,),
+    ).fetchall()
+    return {normalize_url(r["link_post"]) for r in rows if normalize_url(r["link_post"])}
+
+
+def upsert_quarentena(conn: sqlite3.Connection, items: list[dict]) -> int:
+    """Insere itens não estruturados na tabela quarentena evitando duplicados por hash."""
+    inserted = 0
+    for it in items:
+        origem = (it.get("origem") or "").strip()
+        vendedor = (it.get("vendedor") or "").strip()
+        texto = (it.get("texto_bruto") or it.get("texto") or "").strip()
+        if not texto:
+            continue
+        raw_key = f"{origem}|{vendedor}|{texto[:180]}".encode("utf-8", errors="ignore")
+        h = hashlib.sha1(raw_key).hexdigest()
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO quarentena (hash, origem, vendedor, data_post, coletado_em, texto_bruto, link_post, motivo) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                h,
+                origem,
+                vendedor,
+                (it.get("data_post") or "").strip(),
+                (it.get("coletado_em") or "").strip(),
+                texto[:900],
+                normalize_url(it.get("link_post")),
+                (it.get("motivo") or "sem_preco_e_qtd_ld").strip(),
+            ),
+        )
+        if cur.rowcount > 0:
+            inserted += 1
+    conn.commit()
+    return inserted
+
+
+def list_quarentena(conn: sqlite3.Connection, limit: int = 30) -> list[dict]:
+    """Lista itens pendentes da quarentena (mais recentes primeiro)."""
+    rows = conn.execute(
+        "SELECT id, origem, vendedor, data_post, coletado_em, texto_bruto, link_post, motivo "
+        "FROM quarentena WHERE COALESCE(resolvido, 0)=0 ORDER BY id DESC LIMIT ?",
+        (limit,),
+    ).fetchall()
+    return [dict(r) for r in rows]

@@ -1,0 +1,342 @@
+[
+  {
+    "ld": "Lucifer",
+    "tier": "S+",
+    "aliases": "lucifer,lúcifer,luci,light demon,demon light,demônio de luz,demonio de luz,demon de luz"
+  },
+  {
+    "ld": "Asima",
+    "tier": "S",
+    "aliases": "asima,ásima"
+  },
+  {
+    "ld": "Dark Stark",
+    "tier": "S",
+    "aliases": "dark stark,stark dark,stark dark collab"
+  },
+  {
+    "ld": "Giana",
+    "tier": "S",
+    "aliases": "giana"
+  },
+  {
+    "ld": "Giselle",
+    "tier": "S",
+    "aliases": "giselle"
+  },
+  {
+    "ld": "Han",
+    "tier": "S",
+    "aliases": "han"
+  },
+  {
+    "ld": "Julianne",
+    "tier": "S",
+    "aliases": "julianne"
+  },
+  {
+    "ld": "Kiki",
+    "tier": "S",
+    "aliases": "kiki"
+  },
+  {
+    "ld": "Kovarci",
+    "tier": "S",
+    "aliases": "kovarci"
+  },
+  {
+    "ld": "Lora",
+    "tier": "S",
+    "aliases": "lora"
+  },
+  {
+    "ld": "Maximillian",
+    "tier": "S",
+    "aliases": "maximillian,maximilian,maxi,maxxi"
+  },
+  {
+    "ld": "Narsha",
+    "tier": "S",
+    "aliases": "narsha,nasha"
+  },
+  {
+    "ld": "Nephthys",
+    "tier": "S",
+    "aliases": "nephthys,nephtys,nepth,nepht"
+  },
+  {
+    "ld": "Nicki",
+    "tier": "S",
+    "aliases": "nicki,nicky"
+  },
+  {
+    "ld": "Ongyouki",
+    "tier": "S",
+    "aliases": "ongyouki"
+  },
+  {
+    "ld": "Ragdoll",
+    "tier": "S",
+    "aliases": "ragdoll,ragdol"
+  },
+  {
+    "ld": "Shun",
+    "tier": "S",
+    "aliases": "shun"
+  },
+  {
+    "ld": "Sylvia",
+    "tier": "S",
+    "aliases": "sylvia,silvia"
+  },
+  {
+    "ld": "Talisman",
+    "tier": "S",
+    "aliases": "talisman,talisma,talismã"
+  },
+  {
+    "ld": "Tian Lang",
+    "tier": "S",
+    "aliases": "tian lang,tianlang"
+  },
+  {
+    "ld": "Valantis",
+    "tier": "S",
+    "aliases": "valantis"
+  },
+  {
+    "ld": "Velaska",
+    "tier": "S",
+    "aliases": "velaska,valeska"
+  },
+  {
+    "ld": "Veronica",
+    "tier": "S",
+    "aliases": "veronica,verônica"
+  },
+  {
+    "ld": "Wedjat",
+    "tier": "S",
+    "aliases": "wedjat"
+  },
+  {
+    "ld": "Yeonhong",
+    "tier": "S",
+    "aliases": "yeonhong,yehong"
+  },
+  {
+    "ld": "Zerath",
+    "tier": "S",
+    "aliases": "zerath"
+  },
+  {
+    "ld": "Zeratu",
+    "tier": "S",
+    "aliases": "zeratu"
+  },
+  {
+    "ld": "Akroma",
+    "tier": "A",
+    "aliases": "akroma"
+  },
+  {
+    "ld": "Beelzebub",
+    "tier": "A",
+    "aliases": "beelzebub,belzebu,belzebub"
+  },
+  {
+    "ld": "Cadiz",
+    "tier": "A",
+    "aliases": "cadiz"
+  },
+  {
+    "ld": "Celia",
+    "tier": "A",
+    "aliases": "celia,célia"
+  },
+  {
+    "ld": "Craig",
+    "tier": "A",
+    "aliases": "craig"
+  },
+  {
+    "ld": "Daniel",
+    "tier": "A",
+    "aliases": "daniel"
+  },
+  {
+    "ld": "Dark Aragorn",
+    "tier": "A",
+    "aliases": "dark aragorn,dark aragorn collab"
+  },
+  {
+    "ld": "Destiny",
+    "tier": "A",
+    "aliases": "destiny"
+  },
+  {
+    "ld": "Douman",
+    "tier": "A",
+    "aliases": "douman"
+  },
+  {
+    "ld": "Dyeus",
+    "tier": "A",
+    "aliases": "dyeus"
+  },
+  {
+    "ld": "Eleanor",
+    "tier": "A",
+    "aliases": "eleanor"
+  },
+  {
+    "ld": "Eludia",
+    "tier": "A",
+    "aliases": "eludia"
+  },
+  {
+    "ld": "Frieren Dark",
+    "tier": "A",
+    "aliases": "frieren dark"
+  },
+  {
+    "ld": "Frieren Light",
+    "tier": "A",
+    "aliases": "frieren light,frieren de luz,frieren collab"
+  },
+  {
+    "ld": "Geldnir",
+    "tier": "A",
+    "aliases": "geldnir"
+  },
+  {
+    "ld": "Gojo Dark",
+    "tier": "A",
+    "aliases": "gojo dark,gojo dark (versão sw)"
+  },
+  {
+    "ld": "Gojo Light",
+    "tier": "A",
+    "aliases": "gojo light,gojo light sw"
+  },
+  {
+    "ld": "Groa",
+    "tier": "A",
+    "aliases": "groa"
+  },
+  {
+    "ld": "Hanwul",
+    "tier": "A",
+    "aliases": "hanwul"
+  },
+  {
+    "ld": "Isis",
+    "tier": "A",
+    "aliases": "isis"
+  },
+  {
+    "ld": "Jagger",
+    "tier": "A",
+    "aliases": "jagger"
+  },
+  {
+    "ld": "Jessica",
+    "tier": "A",
+    "aliases": "jessica,jéssica"
+  },
+  {
+    "ld": "Laima",
+    "tier": "A",
+    "aliases": "laima"
+  },
+  {
+    "ld": "Light Painter",
+    "tier": "A",
+    "aliases": "light painter"
+  },
+  {
+    "ld": "Manannan",
+    "tier": "A",
+    "aliases": "manannan"
+  },
+  {
+    "ld": "Mi Ying",
+    "tier": "A",
+    "aliases": "mi ying,panda dark,dark panda"
+  },
+  {
+    "ld": "N1X",
+    "tier": "A",
+    "aliases": "n1x,n1x h.d,hacker dark"
+  },
+  {
+    "ld": "Nigong",
+    "tier": "A",
+    "aliases": "nigong"
+  },
+  {
+    "ld": "Nyx",
+    "tier": "A",
+    "aliases": "nyx"
+  },
+  {
+    "ld": "Oberon",
+    "tier": "A",
+    "aliases": "oberon"
+  },
+  {
+    "ld": "Pater",
+    "tier": "A",
+    "aliases": "pater"
+  },
+  {
+    "ld": "Ritsu",
+    "tier": "A",
+    "aliases": "ritsu"
+  },
+  {
+    "ld": "Seimei",
+    "tier": "A",
+    "aliases": "seimei"
+  },
+  {
+    "ld": "Shan",
+    "tier": "A",
+    "aliases": "shan"
+  },
+  {
+    "ld": "Shazam",
+    "tier": "A",
+    "aliases": "shazam"
+  },
+  {
+    "ld": "Sigrid",
+    "tier": "A",
+    "aliases": "sigrid"
+  },
+  {
+    "ld": "Tanjiro Light",
+    "tier": "A",
+    "aliases": "tanjiro light,tangiro ligth,tangiro light,tanjiro light collab"
+  },
+  {
+    "ld": "Thebae",
+    "tier": "A",
+    "aliases": "thebae"
+  },
+  {
+    "ld": "Trinity",
+    "tier": "A",
+    "aliases": "trinity"
+  },
+  {
+    "ld": "Vancliffe",
+    "tier": "A",
+    "aliases": "vancliffe"
+  },
+  {
+    "ld": "Woonsa",
+    "tier": "A",
+    "aliases": "woonsa"
+  }
+]

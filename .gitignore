@@ -1,0 +1,8 @@
+.env
+dados/
+__pycache__/
+*.pyc
+radar_sw.html
+sw_contas_fb.xlsx
+*.log
+*.tmp
