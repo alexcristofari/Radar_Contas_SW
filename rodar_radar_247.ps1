@@ -1,5 +1,5 @@
 param(
-    [ValidateSet("wpp", "fb", "all")]
+    [ValidateSet("wpp", "fb", "all", "watchdog")]
     [string]$Mode = "wpp"
 )
 
@@ -31,10 +31,18 @@ $OutputEncoding = [System.Text.Encoding]::UTF8
 
 Push-Location $BaseDir
 try {
-    & $PythonExe (Join-Path $BaseDir "sw_run.py") --mode $Mode --incremental 2>&1 | ForEach-Object {
-        $line = "$_"
-        $ts = Get-Date -Format "HH:mm:ss"
-        Add-Content -Path $LogFile -Value "[$ts] $line" -Encoding UTF8
+    if ($Mode -eq "watchdog") {
+        & $PythonExe (Join-Path $BaseDir "sw_watchdog.py") 2>&1 | ForEach-Object {
+            $line = "$_"
+            $ts = Get-Date -Format "HH:mm:ss"
+            Add-Content -Path $LogFile -Value "[$ts] $line" -Encoding UTF8
+        }
+    } else {
+        & $PythonExe (Join-Path $BaseDir "sw_run.py") --mode $Mode --incremental 2>&1 | ForEach-Object {
+            $line = "$_"
+            $ts = Get-Date -Format "HH:mm:ss"
+            Add-Content -Path $LogFile -Value "[$ts] $line" -Encoding UTF8
+        }
     }
     $ExitCode = $LASTEXITCODE
 } catch {

@@ -1,0 +1,283 @@
+"""Watchdog autônomo 24/7: câmbio diário, backup SQLite, limpeza de zumbis e auto-cura WPP/FB/Web."""
+
+import argparse
+import json
+import sqlite3
+import subprocess
+import sys
+import time
+import urllib.request
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import sw_db
+import sw_discord
+
+BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = BASE_DIR / "dados"
+DEFAULT_DB = DATA_DIR / "sw_mercado.db"
+DEFAULT_ENV = BASE_DIR / ".env"
+LOCK_PATH = DATA_DIR / "radar.lock"
+BACKUP_DIR = DATA_DIR / "backups"
+WEB_STATUS_URL = "http://127.0.0.1:8080/status"
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        res = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True, timeout=6)
+        return str(pid) in (res.stdout or "")
+    except Exception:
+        return False
+
+
+def _kill_stale_profile_chromes(min_age_minutes: int = 15) -> int:
+    """Encerra apenas chrome.exe órfãos dos perfis do Radar (wpp_profile/fb_profile) abertos há mais de N min."""
+    ps = (
+        f"$cut = (Get-Date).AddMinutes(-{int(min_age_minutes)}); "
+        "$procs = Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | Where-Object { "
+        "($_.CommandLine -like '*wpp_profile*' -or $_.CommandLine -like '*fb_profile*') -and "
+        "$_.CommandLine -notlike '*--type=*' -and $_.CreationDate -lt $cut }; "
+        "$n = 0; foreach ($p in $procs) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue; $n++ }; "
+        "Write-Output $n"
+    )
+    try:
+        res = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=12)
+        for ln in reversed((res.stdout or "").splitlines()):
+            if ln.strip().isdigit():
+                return int(ln.strip())
+    except Exception:
+        pass
+    return 0
+
+
+def heal_stale_lock_and_zombies() -> list[str]:
+    actions: list[str] = []
+    if LOCK_PATH.exists():
+        stale = False
+        old_pid = 0
+        try:
+            info = json.loads(LOCK_PATH.read_text(encoding="utf-8"))
+            old_pid = int(info.get("pid") or 0)
+            started = datetime.fromisoformat(str(info.get("started_at") or ""))
+            age_min = (datetime.now() - started).total_seconds() / 60.0
+            if not _pid_alive(old_pid):
+                stale = True
+                actions.append(f"Lock órfão removido (PID morto {old_pid})")
+            elif age_min > 15:
+                stale = True
+                subprocess.run(["taskkill", "/PID", str(old_pid), "/T", "/F"], capture_output=True, timeout=8)
+                actions.append(f"Processo travado há {age_min:.0f} min encerrado (PID {old_pid})")
+        except Exception:
+            stale = True
+            actions.append("Lock corrompido removido")
+        if stale:
+            try:
+                LOCK_PATH.unlink(missing_ok=True)
+            except OSError:
+                pass
+    killed = _kill_stale_profile_chromes(min_age_minutes=15)
+    if killed:
+        actions.append(f"Encerrado(s) {killed} Chrome zumbi do Radar (>15 min)")
+    return actions
+
+
+def backup_sqlite_daily(db_path: Path, keep_days: int = 7) -> str:
+    if not db_path.exists():
+        return "no_db"
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    today_file = BACKUP_DIR / f"sw_mercado_{datetime.now().strftime('%Y-%m-%d')}.db"
+    if today_file.exists() and today_file.stat().st_size > 0:
+        status = f"exists ({today_file.name})"
+    else:
+        tmp_file = today_file.with_suffix(".db.tmp")
+        src = sqlite3.connect(str(db_path), timeout=15)
+        dst = sqlite3.connect(str(tmp_file))
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+        tmp_file.replace(today_file)
+        status = f"created ({today_file.name}, {today_file.stat().st_size // 1024} KB)"
+
+    # Rotação: mantém apenas os últimos N backups diários
+    all_baks = sorted(BACKUP_DIR.glob("sw_mercado_*.db"), reverse=True)
+    for old in all_baks[keep_days:]:
+        try:
+            old.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return status
+
+
+def _probe_web() -> bool:
+    try:
+        with urllib.request.urlopen(WEB_STATUS_URL, timeout=4) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
+def check_and_heal_web() -> tuple[bool, str]:
+    if _probe_web():
+        return True, "ok"
+    try:
+        subprocess.run(
+            ["powershell", "-NoProfile", "-Command", "Start-ScheduledTask -TaskName 'RadarSW_Web'"],
+            capture_output=True,
+            timeout=10,
+        )
+        time.sleep(3)
+    except Exception:
+        pass
+    if _probe_web():
+        return True, "restarted_ok"
+    return False, "down_after_restart"
+
+
+def _parse_ts(ts_s: str) -> datetime | None:
+    if not ts_s:
+        return None
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%d/%m/%Y %H:%M"):
+        try:
+            return datetime.strptime(ts_s.strip(), fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def _send_health_alert(conn, webhook_url: str, key: str, title: str, detail: str, cooldown_hours: int = 6) -> bool:
+    if not webhook_url:
+        return False
+    meta_key = f"watchdog_alert_{key}"
+    last_dt = _parse_ts(sw_db.get_meta(conn, meta_key))
+    now_dt = datetime.now()
+    if last_dt and (now_dt - last_dt) < timedelta(hours=cooldown_hours):
+        return False
+    payload = {
+        "content": "",
+        "allowed_mentions": {"parse": []},
+        "embeds": [{
+            "title": f"🩺 Watchdog 24/7 — {title}",
+            "description": detail,
+            "color": 0xE67E22,
+            "footer": {"text": f"Cooldown {cooldown_hours}h • {now_dt.strftime('%d/%m %H:%M')}"},
+        }],
+    }
+    status = sw_discord.post_webhook(webhook_url, payload)
+    if status in (200, 204):
+        sw_db.set_meta(conn, meta_key, now_dt.strftime("%Y-%m-%d %H:%M:%S"))
+        return True
+    return False
+
+
+def _trigger_recovery_scan(mode: str) -> int:
+    if LOCK_PATH.exists():
+        return -1
+    cmd = [sys.executable, str(BASE_DIR / "sw_run.py"), "--mode", mode, "--incremental"]
+    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+    return res.returncode
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Watchdog autônomo do Radar de Contas SW.")
+    parser.add_argument("--db", default=str(DEFAULT_DB))
+    parser.add_argument("--env", default=str(DEFAULT_ENV))
+    parser.add_argument("--force-fx", action="store_true", help="Força atualização imediata do câmbio.")
+    parser.add_argument("--no-recovery", action="store_true", help="Apenas diagnostica sem disparar varredura de recuperação.")
+    args = parser.parse_args()
+
+    db_path = Path(args.db)
+    actions = heal_stale_lock_and_zombies()
+    bak_status = backup_sqlite_daily(db_path, keep_days=7)
+    web_ok, web_status = check_and_heal_web()
+
+    issues: list[tuple[str, str, str]] = []
+    if not web_ok:
+        issues.append(("web_down", "Painel Web fora do ar", "O servidor `sw_web.py` (porta 8080) não respondeu mesmo após reinício automático de `RadarSW_Web`."))
+
+    fx_usd = sw_db.USD_TO_BRL
+    if db_path.exists():
+        conn = sw_db.get_connection(db_path)
+        try:
+            fx = sw_db.refresh_fx_rates(conn, force=args.force_fx)
+            fx_usd = float(fx.get("USD", sw_db.USD_TO_BRL))
+            now_dt = datetime.now()
+
+            # Verifica atraso nas coletas (stale > 2.5h)
+            for mode, meta_k, label in (("wpp", "wpp_last_scan_ts", "WhatsApp"), ("fb", "fb_last_scan_ts", "Facebook")):
+                last_dt = _parse_ts(sw_db.get_meta(conn, meta_k))
+                if last_dt is None:
+                    continue
+                age_h = (now_dt - last_dt).total_seconds() / 3600.0
+                if age_h > 2.5:
+                    if not args.no_recovery:
+                        rc = _trigger_recovery_scan(mode)
+                        actions.append(f"Recuperação automática {label} (atraso {age_h:.1f}h) -> rc={rc}")
+                        new_dt = _parse_ts(sw_db.get_meta(conn, meta_k))
+                        if new_dt and (datetime.now() - new_dt).total_seconds() < 600:
+                            continue
+                    issues.append((
+                        f"stale_{mode}",
+                        f"Coleta {label} atrasada ({age_h:.1f}h)",
+                        f"Última coleta bem-sucedida de **{label}** foi em `{last_dt.strftime('%d/%m %H:%M')}` (há {age_h:.1f}h). Verifique `dados/logs/radar_{mode}.log`.",
+                    ))
+
+            # Verifica anomalia silenciosa no Facebook (ex: 0 ou 1 post por 3 ciclos seguidos)
+            fb_raw = sw_db.get_meta(conn, "fb_last_timings")
+            if fb_raw:
+                try:
+                    fm = json.loads(fb_raw)
+                    fb_posts = int(fm.get("posts") or 0)
+                    fb_status = str(fm.get("status") or "")
+                    fb_ts = str(fm.get("ts") or "")
+                    last_checked = sw_db.get_meta(conn, "watchdog_last_fb_ts")
+                    if fb_ts and fb_ts != last_checked:
+                        streak = int(sw_db.get_meta(conn, "watchdog_fb_low_streak") or "0")
+                        if fb_status == "ok" and fb_posts <= 1:
+                            streak += 1
+                        else:
+                            streak = 0
+                        sw_db.set_meta(conn, "watchdog_fb_low_streak", str(streak))
+                        sw_db.set_meta(conn, "watchdog_last_fb_ts", fb_ts)
+                        if streak >= 3:
+                            issues.append((
+                                "fb_anomaly",
+                                "Possível queda de captura no Facebook",
+                                f"O coletor do Facebook retornou `{fb_posts}` post(s) por **{streak} ciclos seguidos**. Pode ser mudança de layout ou feed bloqueado.",
+                            ))
+                except Exception:
+                    pass
+
+            webhook_url = sw_discord.load_webhook_url(Path(args.env))
+            for key, title, detail in issues:
+                sent = _send_health_alert(conn, webhook_url, key, title, detail)
+                if sent:
+                    actions.append(f"Alerta Discord enviado ({key})")
+
+            sw_db.set_meta(conn, "watchdog_last_run", json.dumps({
+                "ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "web": web_status,
+                "backup": bak_status,
+                "fx_usd": round(fx_usd, 4),
+                "actions": actions,
+                "issues": [k for k, _, _ in issues],
+            }, ensure_ascii=False))
+        finally:
+            conn.close()
+
+    print(
+        f"WATCHDOG_OK web={web_status} backup={bak_status} fx_usd={fx_usd:.2f} "
+        f"actions={len(actions)} issues={len(issues)}",
+        flush=True,
+    )
+    for act in actions:
+        print(f"  + {act}", flush=True)
+    for k, title, _ in issues:
+        print(f"  ! ISSUE[{k}]: {title}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

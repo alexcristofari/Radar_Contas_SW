@@ -186,10 +186,24 @@ def _num_br(raw: str, kflag: bool = False) -> float | None:
         return None
 
 
+def _load_live_fx() -> dict[str, float]:
+    db_path = Path(__file__).resolve().parent / "dados" / "sw_mercado.db"
+    if db_path.exists():
+        try:
+            conn = sw_db.get_connection(db_path)
+            rates = sw_db.get_fx_rates(conn)
+            conn.close()
+            return rates
+        except Exception:
+            pass
+    return dict(FX_TO_BRL)
+
+
 def parse_price_and_lang(
-    chunk: str, region: str = "BR", default_currency: str = "BRL"
+    chunk: str, region: str = "BR", default_currency: str = "BRL", fx_rates: dict[str, float] | None = None
 ) -> tuple[float | None, str, bool, str, str]:
     """Retorna (preco_brl, obs_preco, is_foreign, idioma, moeda)."""
+    fx = fx_rates or FX_TO_BRL
     low = chunk.lower()
     is_latam = (region or "").upper() == "LATAM"
 
@@ -208,7 +222,7 @@ def parse_price_and_lang(
             kflag = m.group(2) or (m.group(4) if m.lastindex and m.lastindex >= 4 else "")
             val = _num_br(raw_num or "", kflag=bool(kflag))
             if val is not None and val > 0:
-                brl = round(val * FX_TO_BRL[cur_code])
+                brl = round(val * fx[cur_code])
                 if 20 <= brl <= 50000:
                     orig_txt = f"{int(round(val)):,}".replace(",", ".")
                     return float(brl), f"[LATAM] {orig_txt} {cur_code} (~R$ {brl})", False, "es", cur_code
@@ -230,7 +244,7 @@ def parse_price_and_lang(
         val_txt = (m.group(1) or m.group(2)) if m else ""
         val = _num_br(val_txt) if val_txt else None
         if is_latam and val and 10 <= val <= 5000:
-            brl = round(val * FX_TO_BRL["EUR"])
+            brl = round(val * fx["EUR"])
             return float(brl), f"[LATAM EUR] €{int(round(val))} (~R$ {brl})", False, "es", "EUR"
         return None, f"[DÓLAR / GRINGO] €{val_txt}".strip(), True, "en", "EUR"
     if has_usd:
@@ -243,7 +257,7 @@ def parse_price_and_lang(
         kflag = m.group(2) if (m and m.lastindex and m.lastindex >= 2) else None
         val = _num_br(val_txt, kflag=bool(kflag)) if val_txt else None
         if is_latam and val and 10 <= val <= 5000:
-            brl = round(val * FX_TO_BRL["USD"])
+            brl = round(val * fx["USD"])
             return float(brl), f"[LATAM USD] US$ {int(round(val))} (~R$ {brl})", False, "es", "USD"
         return None, f"[DÓLAR / GRINGO] US$ {val_txt}".strip(), True, "en", "USD"
 
@@ -252,9 +266,9 @@ def parse_price_and_lang(
         m_es = re.search(r"(?:precio|valor|venta|pido|en)\s*:?\s*\$?\s*([\d.,]+)\s*(k)?", chunk, re.I)
         if m_es:
             val = _num_br(m_es.group(1), kflag=bool(m_es.group(2)))
-            cur = default_currency if default_currency in FX_TO_BRL else "USD"
+            cur = default_currency if default_currency in fx else "USD"
             if val is not None and val > 0:
-                brl = round(val * FX_TO_BRL[cur])
+                brl = round(val * fx[cur])
                 if 20 <= brl <= 50000:
                     orig_txt = f"{int(round(val)):,}".replace(",", ".")
                     return float(brl), f"[LATAM] {orig_txt} {cur} (~R$ {brl})", False, "es", cur
@@ -377,6 +391,7 @@ def normalize_records_with_quarantine(
 ) -> tuple[list[dict], list[dict]]:
     """Converte blocos brutos em contas normalizadas e envia potenciais vendas sem estrutura à quarentena."""
     coletado_em = now_str or datetime.now().strftime("%d/%m/%Y %H:%M")
+    fx_rates = _load_live_fx()
     is_fb = source.lower().startswith("f")
     out: list[dict] = []
     quarantined: list[dict] = []
@@ -417,7 +432,7 @@ def normalize_records_with_quarantine(
                 if not album and len(ext_links) == 1:
                     album = ext_links[0]
 
-            preco_brl, obs, foreign, idioma, moeda = parse_price_and_lang(ch, region=region, default_currency=def_cur)
+            preco_brl, obs, foreign, idioma, moeda = parse_price_and_lang(ch, region=region, default_currency=def_cur, fx_rates=fx_rates)
             qtd_lds = parse_qtd_lds(ch)
             lds_text = extract_lds(ch, qtd_lds)
             has_open_plus = bool(

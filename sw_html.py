@@ -205,7 +205,7 @@ HTML_TEMPLATE = """<!doctype html>
   <header>
     <div>
       <h1>Radar de Contas SW</h1>
-      <div class="sub">Atualizado automaticamente em <span id="gen-at"></span> • Clique em qualquer linha para expandir texto completo</div>
+      <div class="sub">Atualizado em <span id="gen-at"></span> • Câmbio ref.: <strong>US$ 1 = R$ <span id="fx-usd">5,60</span></strong> • Clique na linha para expandir</div>
     </div>
     <div class="kpis" id="kpis"></div>
   </header>
@@ -362,6 +362,7 @@ const state = {
 
 function renderHeader() {
   document.getElementById("gen-at").textContent = DATA.generated_at;
+  if (DATA.fx_usd) document.getElementById("fx-usd").textContent = Number(DATA.fx_usd).toFixed(2).replace(".", ",");
   const k = DATA.kpis;
   document.getElementById("kpis").innerHTML = [
     `<div class="kpi"><strong>${k.total}</strong> contas ativas</div>`,
@@ -613,6 +614,7 @@ def _norm_srv_label(srv: str) -> str:
 def build_dashboard_payload(conn) -> dict:
     """Monta os dados estruturados do painel a partir do banco SQLite."""
     market = sw_db.compute_market_detailed(conn)
+    fx_rates = sw_db.get_fx_rates(conn)
     eval_details = market["eval_details"]
     rows = conn.execute("SELECT * FROM anuncios WHERE status='ativo' ORDER BY id DESC").fetchall()
 
@@ -645,7 +647,7 @@ def build_dashboard_payload(conn) -> dict:
         if added_hours_ago is not None and added_hours_ago <= 24.0:
             added_24h_cnt += 1
 
-        g2g = sw_db.estimate_resale_margin(d)
+        g2g = sw_db.estimate_resale_margin(d, fx_rates=fx_rates)
         accounts.append({
             "id": aid,
             "srv_norm": _norm_srv_label(d.get("servidor") or ""),
@@ -685,6 +687,7 @@ def build_dashboard_payload(conn) -> dict:
 
     return {
         "generated_at": now_dt.strftime("%d/%m/%Y %H:%M"),
+        "fx_usd": round(float(fx_rates.get("USD", sw_db.USD_TO_BRL)), 2),
         "kpis": {
             "total": len(accounts),
             "brl_priced": brl_cnt,

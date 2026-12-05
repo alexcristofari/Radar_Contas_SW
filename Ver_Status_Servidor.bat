@@ -14,4 +14,7 @@ echo.
 echo --- Ultimas 15 linhas: Facebook ---
 powershell -NoProfile -Command "if (Test-Path 'dados\logs\radar_fb.log') { Get-Content 'dados\logs\radar_fb.log' -Tail 15 } else { Write-Host '(Sem log ainda)' }"
 echo.
+echo --- Ultimas 10 linhas: Watchdog ---
+powershell -NoProfile -Command "if (Test-Path 'dados\logs\radar_watchdog.log') { Get-Content 'dados\logs\radar_watchdog.log' -Tail 10 } else { Write-Host '(Sem log ainda)' }"
+echo.
 pause

@@ -265,6 +265,8 @@ def _extract_visible_posts(page) -> list[dict]:
 
             let linkPost = '';
             let dataPost = '';
+            const grpMatch = (window.location.href || '').match(/\\/groups\\/(\\d+)/i);
+            const grpId = grpMatch ? grpMatch[1] : '';
             const links = Array.from(el.querySelectorAll('a[href]'));
             for (const a of links) {
                 const href = a.href || '';
@@ -272,6 +274,16 @@ def _extract_visible_posts(page) -> list[dict]:
                     if (!linkPost) linkPost = href;
                     const t = (a.innerText || a.getAttribute('aria-label') || '').trim();
                     if (t && t.length <= 45 && !dataPost) dataPost = t;
+                }
+            }
+            if (!linkPost && grpId) {
+                for (const a of links) {
+                    const href = a.href || '';
+                    const pm = href.match(/[?&]set=(?:pcb|gm)\\.(\\d{10,22})/i);
+                    if (pm) {
+                        linkPost = `https://www.facebook.com/groups/${grpId}/posts/${pm[1]}/`;
+                        break;
+                    }
                 }
             }
             if (!dataPost) {
@@ -316,6 +328,30 @@ def _extract_visible_posts(page) -> list[dict]:
     }
     """
     return page.evaluate(js)
+
+
+def _resolve_permalink_by_hover(page, dom_idx: int, group_url: str) -> str:
+    """Fallback para posts sem foto: faz hover rápido no link de data para o Facebook popular /posts/<id>/."""
+    m = re.search(r"/groups/(\d+)", group_url or "")
+    if not m:
+        return ""
+    gid = m.group(1)
+    try:
+        card = page.locator('[role="feed"] > div').nth(dom_idx)
+        ts_links = card.locator(f'a[href*="/groups/{gid}?"]')
+        cnt = min(ts_links.count(), 3)
+        for i in range(cnt):
+            try:
+                ts_links.nth(i).hover(timeout=900)
+                time.sleep(0.12)
+                href = ts_links.nth(i).get_attribute("href") or ""
+                if "/posts/" in href or "/permalink/" in href:
+                    return _clean_fb_link(href)
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return ""
 
 
 def _scan_single_group(
@@ -371,6 +407,8 @@ def _scan_single_group(
             if len(clean_text) < 20:
                 continue
             clean_link = _clean_fb_link(raw.get("link_post") or "")
+            if not clean_link and isinstance(raw.get("dom_idx"), int):
+                clean_link = _resolve_permalink_by_hover(page, raw["dom_idx"], gurl)
             extras_raw = [_clean_fb_link(u) for u in (raw.get("links_extras") or [])]
             extras = list(dict.fromkeys(u for u in extras_raw if u))
             vendedor = (raw.get("vendedor") or "").strip()

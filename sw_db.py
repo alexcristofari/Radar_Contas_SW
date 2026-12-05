@@ -6,7 +6,8 @@ import re
 import sqlite3
 import statistics
 import unicodedata
-from datetime import datetime
+import urllib.request
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
@@ -519,7 +520,17 @@ def row_is_foreign(row: dict) -> bool:
     return row.get("preco_brl") is None and "[DÓLAR / GRINGO]" in str(row.get("obs_preco") or "").upper()
 
 
-USD_TO_BRL = 5.60
+DEFAULT_FX_TO_BRL = {
+    "BRL": 1.0,
+    "USD": 5.60,
+    "EUR": 6.10,
+    "MXN": 0.28,
+    "COP": 0.00135,
+    "CLP": 0.0058,
+    "ARS": 0.0050,
+    "PEN": 1.50,
+}
+USD_TO_BRL = DEFAULT_FX_TO_BRL["USD"]
 G2G_NET_FACTOR = 0.88  # líquido aproximado após taxas G2G / Eldorado (~12%)
 G2G_FLOOR_USD = {
     4: (41, 68),
@@ -528,6 +539,65 @@ G2G_FLOOR_USD = {
     7: (260, 360),
     8: (350, 500),  # 8+ LDs
 }
+SERVER_RESALE_FACTOR = {
+    "global": 1.00,
+    "europa": 0.85,
+    "asia": 0.80,
+    "": 0.90,
+}
+
+
+def get_fx_rates(conn: sqlite3.Connection | None = None) -> dict[str, float]:
+    """Retorna taxas moeda -> BRL do cache diário em radar_meta (ou padrão seguro)."""
+    rates = dict(DEFAULT_FX_TO_BRL)
+    if conn is not None:
+        raw = get_meta(conn, "fx_rates_json")
+        if raw:
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    for k, v in parsed.items():
+                        fv = to_num(v)
+                        if fv and fv > 0:
+                            rates[str(k).upper()] = float(fv)
+            except Exception:
+                pass
+    return rates
+
+
+def refresh_fx_rates(conn: sqlite3.Connection, force: bool = False, max_age_hours: int = 24) -> dict[str, float]:
+    """Atualiza taxas de câmbio (1x por dia) via API pública sem chave, com fallback seguro."""
+    if not force:
+        last_s = get_meta(conn, "fx_rates_ts")
+        if last_s:
+            try:
+                last_dt = datetime.strptime(last_s, "%Y-%m-%d %H:%M:%S")
+                if (datetime.now() - last_dt) < timedelta(hours=max_age_hours):
+                    return get_fx_rates(conn)
+            except ValueError:
+                pass
+    rates = get_fx_rates(conn)
+    try:
+        req = urllib.request.Request(
+            "https://open.er-api.com/v6/latest/BRL",
+            headers={"User-Agent": "RadarContasSW/1.0"},
+        )
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+        api_rates = payload.get("rates") if isinstance(payload, dict) else None
+        if isinstance(api_rates, dict):
+            updated = False
+            for cur in ("USD", "EUR", "MXN", "COP", "CLP", "ARS", "PEN"):
+                per_brl = to_num(api_rates.get(cur))
+                if per_brl and per_brl > 0:
+                    rates[cur] = round(1.0 / float(per_brl), 6)
+                    updated = True
+            if updated:
+                set_meta(conn, "fx_rates_json", json.dumps(rates, ensure_ascii=False))
+                set_meta(conn, "fx_rates_ts", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+    except Exception:
+        pass
+    return rates
 
 
 def g2g_floor_for_lds(qtd_lds: int | None) -> tuple[int, int] | None:
@@ -536,30 +606,59 @@ def g2g_floor_for_lds(qtd_lds: int | None) -> tuple[int, int] | None:
     return G2G_FLOOR_USD.get(min(int(qtd_lds), 8))
 
 
-def estimate_resale_margin(row: dict) -> dict | None:
-    """Estima piso de revenda G2G/Eldorado (USD -> líquido BRL) e margem vs preço de compra."""
+def estimate_resale_margin(row: dict, fx_rates: dict[str, float] | None = None) -> dict | None:
+    """Estima piso de revenda G2G/Eldorado ajustado por servidor, Tier S/Lúcifer e Swift 225+."""
     qtd = to_int(row.get("qtd_lds"))
     pair = g2g_floor_for_lds(qtd)
     if not pair:
         return None
-    floor_usd, ceil_usd = pair
-    net_min = round(floor_usd * G2G_NET_FACTOR * USD_TO_BRL)
-    net_max = round(ceil_usd * G2G_NET_FACTOR * USD_TO_BRL)
+    usd_brl = float((fx_rates or DEFAULT_FX_TO_BRL).get("USD", USD_TO_BRL))
+    ns = norm_server(row.get("servidor") or "")
+    srv_factor = SERVER_RESALE_FACTOR.get(ns, 0.90)
+    srv_lbl = "Global" if ns == "global" else "Europa" if ns == "europa" else "Ásia" if ns == "asia" else "N/I"
+
+    bonus = 1.0
+    bonus_tags = []
+    if bool(row.get("tem_lucifer")):
+        bonus += 0.15
+        bonus_tags.append("Lúcifer")
+    q_s = to_int(row.get("qtd_tier_s")) or 0
+    if q_s >= 1:
+        bonus += min(0.16, 0.08 * q_s)
+        bonus_tags.append(f"{q_s}×Tier S")
+    sw = to_int(row.get("swift_max"))
+    if sw is not None and sw >= 225:
+        bonus += 0.10
+        bonus_tags.append(f"Swift {sw}")
+    bonus = min(bonus, 1.35)
+
+    floor_usd = round(pair[0] * srv_factor * bonus)
+    ceil_usd = round(pair[1] * srv_factor * bonus)
+    net_min = round(floor_usd * G2G_NET_FACTOR * usd_brl)
+    net_max = round(ceil_usd * G2G_NET_FACTOR * usd_brl)
     p_now = to_num(row.get("preco_brl"))
     fmt_r = lambda v: f"R$ {int(round(v)):,}".replace(",", ".")
+    adj_note = f"{srv_lbl}" + (f" + {', '.join(bonus_tags)}" if bonus_tags else "")
+
     if p_now is not None and p_now > 0:
         profit_min = round(net_min - p_now)
         profit_max = round(net_max - p_now)
         roi_min = round((profit_min / p_now) * 100)
-        if profit_min >= 80:
+        if profit_min >= 250 or roi_min >= 45:
+            score = "🔥 Margem Alta"
+            short = f"🔥 +{fmt_r(profit_min)} (+{roi_min}%)"
+        elif profit_min >= 80:
+            score = "💰 Boa Margem"
             short = f"💰 +{fmt_r(profit_min)} (+{roi_min}%)"
-        elif profit_max >= 80:
+        elif profit_max >= 120:
+            score = "⚖️ Margem Apertada"
             short = f"⚖️ Até +{fmt_r(profit_max)}"
         else:
-            short = f"G2G US$ {floor_usd}–{ceil_usd}"
+            score = "Sem margem"
+            short = f"G2G ~US$ {floor_usd}–{ceil_usd}"
         discord_txt = (
-            f"Piso **US$ {floor_usd}–{ceil_usd}** (~{fmt_r(net_min)}–{fmt_r(net_max)} líq.)\n"
-            f"Margem est.: **{('+' if profit_min >= 0 else '')}{fmt_r(profit_min)}** ({('+' if roi_min >= 0 else '')}{roi_min}% ROI conservador)"
+            f"{score} ({adj_note}) • Piso **US$ {floor_usd}–{ceil_usd}** (~{fmt_r(net_min)}–{fmt_r(net_max)} líq. @ US$ {usd_brl:.2f})\n"
+            f"Lucro est.: **{('+' if profit_min >= 0 else '')}{fmt_r(profit_min)}** ({('+' if roi_min >= 0 else '')}{roi_min}% ROI conservador)"
         )
         return {
             "floor_usd": floor_usd,
@@ -569,6 +668,7 @@ def estimate_resale_margin(row: dict) -> dict | None:
             "profit_min": profit_min,
             "profit_max": profit_max,
             "roi_min": roi_min,
+            "score": score,
             "short": short,
             "discord_txt": discord_txt,
         }
@@ -580,8 +680,9 @@ def estimate_resale_margin(row: dict) -> dict | None:
         "profit_min": None,
         "profit_max": None,
         "roi_min": None,
-        "short": f"G2G US$ {floor_usd}–{ceil_usd}",
-        "discord_txt": f"Piso **US$ {floor_usd}–{ceil_usd}** (~{fmt_r(net_min)}–{fmt_r(net_max)} líq.)",
+        "score": "A combinar",
+        "short": f"G2G ~US$ {floor_usd}–{ceil_usd}",
+        "discord_txt": f"Ref. ({adj_note}): **US$ {floor_usd}–{ceil_usd}** (~{fmt_r(net_min)}–{fmt_r(net_max)} líq. @ US$ {usd_brl:.2f})",
     }
 
 
@@ -825,6 +926,8 @@ def compute_market_detailed(conn: sqlite3.Connection) -> dict:
         bucket_stats[bkey] = st
         summary_rows.append(st)
 
+    fx_rates = get_fx_rates(conn)
+    usd_brl = float(fx_rates.get("USD", USD_TO_BRL))
     ld_table: list[dict] = []
     for (srv_key, ld_label), pairs in sorted(
         ld_groups.items(),
@@ -837,6 +940,9 @@ def compute_market_detailed(conn: sqlite3.Connection) -> dict:
         r_por_ld_p50 = round(statistics.median(r_ld_vals)) if r_ld_vals else None
         ld_sort = 10 if ld_label == "10+" else int(ld_label)
         g2g = g2g_floor_for_lds(ld_sort)
+        sf = SERVER_RESALE_FACTOR.get(norm_server(srv_key), 1.0 if srv_key == "Todos" else 0.90)
+        g2g_lo = round(g2g[0] * sf) if g2g else None
+        g2g_hi = round(g2g[1] * sf) if g2g else None
         ld_table.append({
             "servidor": srv_key,
             "ld_label": ld_label,
@@ -849,8 +955,8 @@ def compute_market_detailed(conn: sqlite3.Connection) -> dict:
             "outliers_removidos": outliers_rem,
             "max": round(svals[-1]),
             "r_por_ld_p50": r_por_ld_p50,
-            "g2g_usd": f"US$ {g2g[0]}–{g2g[1]}" if g2g else "—",
-            "g2g_net_brl": round(g2g[0] * G2G_NET_FACTOR * USD_TO_BRL) if g2g else None,
+            "g2g_usd": f"US$ {g2g_lo}–{g2g_hi}" if g2g else "—",
+            "g2g_net_brl": round(g2g_lo * G2G_NET_FACTOR * usd_brl) if g2g_lo else None,
         })
 
     evals: dict[int, tuple[str, bool]] = {}

@@ -76,7 +76,7 @@ def _clip(text: str, limit: int = 1000) -> str:
     return (t[: limit - 3] + "...") if len(t) > limit else t
 
 
-def build_embed(row: dict) -> tuple[dict, str, int]:
+def build_embed(row: dict, fx_rates: dict[str, float] | None = None) -> tuple[dict, str, int]:
     mention, color, sort_rank, tier = classify_account(row)
     p_now = sw_db.to_num(row.get("preco_brl"))
     qtd = row.get("qtd_lds")
@@ -108,7 +108,7 @@ def build_embed(row: dict) -> tuple[dict, str, int]:
         {"name": "vs. Mercado", "value": _clip(row.get("vs_mercado") or "—"), "inline": True},
         {"name": "Runas / Swift", "value": _clip(runas_val), "inline": True},
     ]
-    g2g = sw_db.estimate_resale_margin(row)
+    g2g = sw_db.estimate_resale_margin(row, fx_rates=fx_rates)
     if g2g:
         fields.append({"name": "💰 Revenda G2G (est.)", "value": _clip(g2g["discord_txt"]), "inline": False})
     if row.get("pvp_extras"):
@@ -140,10 +140,10 @@ def _embed_size(embed: dict) -> int:
     return len(json.dumps(embed, ensure_ascii=False))
 
 
-def build_payloads(accounts: list[dict]) -> list[tuple[dict, list[tuple[int, float | None]]]]:
+def build_payloads(accounts: list[dict], fx_rates: dict[str, float] | None = None) -> list[tuple[dict, list[tuple[int, float | None]]]]:
     decorated = []
     for row in accounts:
-        embed, mention, rank = build_embed(row)
+        embed, mention, rank = build_embed(row, fx_rates=fx_rates)
         p_num = sw_db.to_num(row.get("preco_brl"))
         decorated.append((rank, p_num if p_num is not None else 999999999, row["id"], p_num, mention, embed))
     decorated.sort(key=lambda x: (x[0], x[1], x[2]))
@@ -204,8 +204,9 @@ def post_webhook(webhook_url: str, payload: dict) -> int:
 
 
 def dispatch_pending(conn, webhook_url: str, limit: int | None = None, dry_run: bool = False) -> dict:
+    fx_rates = sw_db.get_fx_rates(conn)
     pending = sw_db.get_pending_discord_accounts(conn, limit=limit)
-    payloads = build_payloads(pending)
+    payloads = build_payloads(pending, fx_rates=fx_rates)
     urgent_count = sum(len(ids) for p, ids in payloads if p["content"])
     silent_count = sum(len(ids) for p, ids in payloads if not p["content"])
 
