@@ -499,15 +499,30 @@ def _extract_group_messages(page, group_name: str, cutoff: datetime, max_scrolls
         parsed.append({"dt": dt, "ts_label": ts_label, "author": author, "text": text, "links": links})
 
     parsed.sort(key=lambda x: x["dt"] or datetime.max)
-    # Agrupa mensagens consecutivas do mesmo autor dentro de 3 min (exceto quando ambas já são ofertas completas distintas)
+    # Só agrupa mensagens consecutivas do mesmo autor dentro de 3 min quando a 2ª for complemento
+    # (evita grudar rajadas de contas distintas enviadas em sequência por revendedores como o SOARA)
+    ld_count_re = re.compile(r"\b\d{1,2}\s*(?:l&?n?d'?s?5?|lnds?|nat\s*5\s*ld)\b", re.I)
     grouped: list[dict] = []
     for msg in parsed:
         if grouped and grouped[-1]["vendedor"].lower() == msg["author"].lower():
             prev_dt = grouped[-1]["_dt"]
             cur_dt = msg["dt"]
-            both_independent = bool(PRICE_HINT_RE.search(grouped[-1]["texto_completo"]) and NEW_OFFER_START_RE.search(msg["text"]))
+            prev_txt = grouped[-1]["texto_completo"]
+            cur_txt = msg["text"]
+            prev_has_price = bool(PRICE_HINT_RE.search(prev_txt))
+            cur_has_price = bool(PRICE_HINT_RE.search(cur_txt))
+            prev_has_album = bool(grouped[-1]["links_extras"] or ALBUM_RE.search(prev_txt))
+            cur_has_album = bool(msg["links"] or ALBUM_RE.search(cur_txt))
+            prev_has_ld = bool(ld_count_re.search(prev_txt))
+            cur_has_ld = bool(ld_count_re.search(cur_txt))
+            cur_starts_new = bool(NEW_OFFER_START_RE.search(cur_txt))
+            both_independent = bool(
+                (prev_has_price and (cur_has_price or cur_has_ld or cur_starts_new))
+                or (prev_has_album and cur_has_album and (prev_has_ld or cur_has_ld))
+                or (prev_has_ld and cur_has_ld)
+            )
             if prev_dt and cur_dt and (cur_dt - prev_dt) <= timedelta(minutes=3) and not both_independent:
-                grouped[-1]["texto_completo"] += "\n" + msg["text"]
+                grouped[-1]["texto_completo"] += "\n" + cur_txt
                 for u in msg["links"]:
                     if u not in grouped[-1]["links_extras"]:
                         grouped[-1]["links_extras"].append(u)

@@ -81,13 +81,15 @@ O usuário compra contas de **Summoners War** subprecificadas no Brasil (e futur
 O servidor 24/7 está rodando em produção no **Samsung Galaxy Book4 (`750XGK`)** na rede Wi-Fi local (IP `192.168.15.49`), com energia configurada para nunca suspender/hibernar na tomada, tampa fechada = nada a fazer e Proteção de Bateria (80%) ativada:
 
 1. **Agendador de Tarefas do Windows (execução oculta + rotação de logs em `dados/logs/`):**
-   - **`RadarSW_WhatsApp`:** a cada **20 min** (`:00`, `:20`, `:40`) — 4 grupos autorizados, fechamento automático de modais (`_dismiss_blocking_dialogs`), até 28 scrolls incrementais.
-   - **`RadarSW_Facebook`:** a cada **20 min** (`:10`, `:30`, `:50`, sempre 10 min de folga do WPP) — multi-grupos configuráveis via `fb_groups.json` (BR Principal + 3 grupos públicos LATAM ativos), ordenação forçada em **"Novos posts"**, janela off-screen com passos curtos (`650px`) para o feed virtualizado, e conversão de moedas LATAM (`MXN`, `COP`, `CLP`, `ARS`, `PEN`, `USD`).
+   - **`RadarSW_WhatsApp` (Modo Ao Vivo ~35s):** daemon contínuo (`sw_wpp_live.py` via `pythonw.exe`, `AtLogOn`) mantendo 1 aba off-screen do WhatsApp Web aberta, checando a barra lateral a cada **35s** (só abre grupos com mensagem nova + varredura completa de segurança a cada 15 min) e reciclando o Chrome a cada 6h para poupar RAM.
+   - **`RadarSW_Facebook`:** a cada **20 min** (`:10`, `:30`, `:50`) — multi-grupos configuráveis via `fb_groups.json` (BR Principal + 3 grupos públicos LATAM ativos), ordenação forçada em **"Novos posts"**, janela off-screen com passos curtos (`650px`), captura 100% de links diretos (`/posts/<id>`), texto até 12.000 chars e conversão de moedas LATAM (`MXN`, `COP`, `CLP`, `ARS`, `PEN`, `USD`).
+   - **`RadarSW_Watchdog`:** a cada **2h** (`:05`) — `sw_watchdog.py` faz câmbio diário automático, backup online do SQLite (`dados/backups/`, 7 dias), verifica saúde do daemon WhatsApp Ao Vivo, do servidor Web e do Facebook, e só alerta no Discord se a auto-cura falhar.
    - **`RadarSW_Web`:** `sw_web.py` na porta `8080` (`AtLogOn`, somente leitura com allowlist bloqueando `.env` e `dados/`):
      - Painel: `http://192.168.15.49:8080/radar_sw.html`
      - Excel: `http://192.168.15.49:8080/excel`
      - Status: `http://192.168.15.49:8080/status`
-2. **Regras de Filtragem & Foco Atualizadas (`sw_db.py` / `sw_parser.py`):**
-   - **Desconsideradas (não catalogam nem notificam):** `0 LD`, `1 LD` (qualquer monstro) e `2 LDs` sem Lúcifer. Contas de `2 LDs` **só entram se tiverem Lúcifer**.
-   - **Foco Principal (`focus_5_8`, `@everyone`):** `5 LDs <= R$ 550`, `6 LDs <= R$ 950`, `7 LDs <= R$ 1.300`, `8+ LDs <= R$ 1.800` (além de *A combinar* para 6+ LDs ou 5 LDs com Tier S).
-   - **Margem G2G/Eldorado:** exibida diretamente nos cards do Discord (`💰 Revenda G2G (est.)`), na tabela de referência por LD e nas linhas do `radar_sw.html` (com abas **🆕 Mais Recentes**, **🎯 Foco 5–8+ LDs** e **📊 Todas as Contas**).
+2. **Parser Universal, Filtragem & Foco (`sw_parser.py` / `sw_db.py`):**
+   - **Divisor universal multi-contas (3 camadas):** marcadores explícitos (inclusive emojis `1️⃣..9️⃣`), máquina de estados por âncoras repetidas (LD/preço/álbum) e rede de segurança na quarentena (`multi_conta_nao_dividida`). Proteção contra confundir `"20 LDs"` (pergaminhos) com monstros LD5.
+   - **Desconsideradas:** `0 LD`, `1 LD` (qualquer monstro) e `2 LDs` sem Lúcifer. Contas de `2 LDs` **só entram se tiverem Lúcifer**.
+   - **Foco Principal (`focus_5_8`, `@everyone`):** `5 LDs <= R$ 550`, `6 LDs <= R$ 950`, `7 LDs <= R$ 1.300`, `8+ LDs <= R$ 1.800` (com re-alerta automático `♻️ Repost` após 20h ou novo vendedor).
+   - **Margem G2G/Eldorado calibrada** por servidor (`Global 1,0×`, `Europa 0,85×`, `Ásia 0,80×`), Tier S/Lúcifer, Swift 225+ e câmbio diário ao vivo — exibida nos cards do Discord e no `radar_sw.html` (com abas **🆕 Mais Recentes [Inéditas / Reposts]**, **🎯 Foco 5–8+ LDs** e **📊 Todas as Contas**).

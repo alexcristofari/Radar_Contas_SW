@@ -77,8 +77,197 @@ def _clean_fb_ui(text: str, vendor: str) -> str:
     return "\n".join(out).strip()
 
 
+# Detectores de âncoras para divisão universal de listas multi-contas
+SCROLL_RESOURCE_RE = re.compile(
+    r"\b(?:pergaminhos?|scrolls?|sumonad[ao]s?|invoca[çc][õo]es?|lend[áa]rios?|all\s*attribute|mystical|\bms\b|\bswc\b)\b",
+    re.I,
+)
+PRICE_ANCHOR_RE = re.compile(
+    r"(?:r\$\s*\d|\d[\d.,]*\s*(?:k\s*)?(?:r\$|reais|brl|usd|usdt|mxn|cop|clp|ars|pen|\$)\b|"
+    r"(?:valor|pre[çc]o|precio|fa[çc]o|passo|pix|por)\s*:?\s*(?:r\$\s*)?\d|\d[\d.,]*\s*(?:no\s+)?pix\b|"
+    r"\d[\d.,]*\s*k?\s*\+\s*(?:mid|mm)\b|\$\s*\d)",
+    re.I,
+)
+ALBUM_ANCHOR_RE = re.compile(r"https?://(?:(?:www\.)?imgur\.com/|photos\.app\.goo\.gl/|photos\.google\.com/)", re.I)
+LD_COUNT_ANCHOR_RE = re.compile(
+    r"\b\d{1,2}\s*(?:naturais\s+l&?n?ds?|nat\s*5?\s*l&?n?d'?s?5?|ld\s*nat\s*5|l&?n?d'?s?5?|lnds?)\b|"
+    r"\b(?:dual|double|triple|triplo|quad|quadra)\s+l&?n?d\b",
+    re.I,
+)
+OFFER_HEAD_RE = re.compile(
+    r"^\s*(?:[\*\•\-_🔥👑💎⚡📌➡️🚨⭐]+\s*)?(?:vendo\b|venta\b|acc\b|conta\b|cuenta\b|global\b|europ[ae]\b|asia\b|[áa]sia\b|"
+    r"starter\b|mid\s*game\b|end\s*game\b|insane\b|\d{1,2}\s*(?:l&?n?d'?s?5?|lnds?|nat\s*5\s*ld)\b)",
+    re.I,
+)
+EMOJI_NUM_SPLIT_RE = re.compile(r"(?=(?:^|\n)\s*[1-9]\ufe0f?\u20e3)")
+DIVIDER_SPLIT_RE = re.compile(r"(?:^|\n)\s*(?:[-=_*─━]{4,}|LISTA\s+\d+)\s*(?:\n|$)", re.I)
+
+
+def _line_has_ld_count(line: str) -> bool:
+    if SCROLL_RESOURCE_RE.search(line):
+        return False
+    return bool(LD_COUNT_ANCHOR_RE.search(line))
+
+
+def _line_has_price(line: str) -> bool:
+    if PRICE_ANCHOR_RE.search(line):
+        return True
+    if (_line_has_ld_count(line) or LD_LEXICON_RE.search(line)) and not re.search(
+        r"\b(?:cristal|mana|scroll|pergaminho|ms\b|swift|vio|despair|spd|speed|dias|days|6\*|toa|100f)\b", line, re.I
+    ):
+        s = URL_RE.sub("", line).strip()
+        m = re.search(r"(?:[-–:=|]\s*|\s+)([\d.,]+)\s*(k)?\s*[\.\!\)]*$", s, re.I)
+        if m:
+            val = _num_br(m.group(1), kflag=bool(m.group(2)))
+            if val is not None and 80 <= val <= 15000:
+                return True
+    return False
+
+
+def _line_has_album(line: str) -> bool:
+    return bool(ALBUM_ANCHOR_RE.search(line))
+
+
+def _block_is_offer_like(block: str) -> bool:
+    if len(block.strip()) < 12:
+        return False
+    return bool(
+        LD_LEXICON_RE.search(block)
+        or _line_has_ld_count(block)
+        or _line_has_price(block)
+        or _line_has_album(block)
+    )
+
+
+def _split_by_repeated_markers(t: str) -> list[str]:
+    """Camada 1: marcadores explícitos de lista (emojis numerados, 1), 1., #1, Conta 1, ACC 01, emojis de bloco)."""
+    # Emojis numerados (1️⃣, 2️⃣, ...)
+    if len(re.findall(r"(?:^|\n)\s*[1-9]\ufe0f?\u20e3", t)) >= 2:
+        parts = [p.strip() for p in EMOJI_NUM_SPLIT_RE.split(t) if p.strip()]
+        valid = [p for p in parts if _block_is_offer_like(p)]
+        if len(valid) >= 2:
+            return valid
+
+    explicit_pats = [
+        r"(?=(?:^|\n)\s*(?:OFERTA|CONTA|CUENTA|ACC)\s*#?\s*0?\d+\s*[\.\-–:\)]?)",
+        r"(?=(?:^|\n)\s*\*\[\d+\]\*)",
+        r"(?=(?:^|\n)\s*\[0*\d+\]\s+)",
+        r"(?=(?:^|\n)\s*#\s*\d{1,2}\b)",
+        r"(?=(?:^|\n)\s*\d{1,2}\s*[°ºª]\s*[-–:.]?)",
+        r"(?=(?:^|\n)\s*(?:0?[1-9]|1\d)\s*[\)\-–]\s+(?!nat\s*5\b|pergaminh|scroll|cristal|mana|devilmon|reap))",
+        r"(?=(?:^|\n)\s*\*?0?[1-9]\*?\s+(?:GLOBAL|EUROP[AE]|ASIA|\d{1,2}\s*L&?N?Ds?))",
+        r"(?=(?:^|\n)\s*VENDO\s+(?:SUPER|MEGA|DUAL|CONTA\s+INICIAL|GLOBAL|CONTA\s+GLOBAL|ACC\s+GLOBAL))",
+        r"(?=(?:^|\n)\s*(?:ACC\s+GLOBAL|VENDO\s+ACC\s+GLOBAL|INSANE\s+ACC|INSANE\s+COMBO|ENDGAME\s+INSANA))",
+        r"(?=(?:^|\n)\s*(?:GLOBAL|EUROP[AE]|[ÁA]SIA)\s+\d{1,2}\s+L&?N?DS?\b)",
+        r"(?=(?:^|\n)\s*(?:🔥|👑|💎|⚡|📌|➡️|🚨)\s*(?:GLOBAL|EUROP[AE]|CONTA|ACC|VENDO|\d{1,2}\s*L&?N?Ds?))",
+    ]
+    for pat in explicit_pats:
+        parts = [p.strip() for p in re.split(pat, t, flags=re.I) if p.strip()]
+        if len(parts) >= 2:
+            # Descarta cabeçalho solto antes do item 1 (ex: "LISTA DE CONTAS DISPONÍVEIS:")
+            valid = []
+            for idx, p in enumerate(parts):
+                if idx == 0 and not _block_is_offer_like(p) and len(p) < 160:
+                    continue
+                if _block_is_offer_like(p):
+                    valid.append(p)
+            if len(valid) >= 2:
+                return valid
+    return [t]
+
+
+def _split_by_state_machine(t: str) -> list[str]:
+    """Camada 2: divisor universal por máquina de estados (âncoras repetidas de LD/Preço/Álbum)."""
+    lines = t.splitlines()
+    n_prices = sum(1 for ln in lines if _line_has_price(ln))
+    n_albums = len(ALBUM_ANCHOR_RE.findall(t))
+    n_ld_cnt = sum(1 for ln in lines if _line_has_ld_count(ln))
+    if n_prices < 2 and n_albums < 2 and n_ld_cnt < 2:
+        return [t]
+
+    # Detecta servidor global compartilhado no cabeçalho (ex: "CONTAS GLOBAL À VENDA:")
+    shared_srv = ""
+    for ln in lines[:2]:
+        s_low = ln.lower()
+        if not _line_has_price(ln) and not LD_LEXICON_RE.search(ln):
+            if "global" in s_low:
+                shared_srv = "Global"
+            elif "europ" in s_low:
+                shared_srv = "Europa"
+
+    blocks: list[list[str]] = []
+    cur: list[str] = []
+    has_ld = False
+    has_ld_cnt = False
+    has_price = False
+    has_album = False
+    saw_blank = False
+
+    def flush() -> None:
+        nonlocal cur, has_ld, has_ld_cnt, has_price, has_album
+        if cur:
+            blocks.append(cur)
+        cur = []
+        has_ld = has_ld_cnt = has_price = has_album = False
+
+    for raw_ln in lines:
+        ln = raw_ln.strip()
+        if not ln:
+            saw_blank = True
+            continue
+
+        ln_ld_cnt = _line_has_ld_count(ln) and not re.match(r"^\+\s*\d+", ln)
+        ln_ld_mon = bool(LD_LEXICON_RE.search(ln))
+        ln_price = _line_has_price(ln)
+        ln_album = _line_has_album(ln)
+        ln_head = bool(OFFER_HEAD_RE.match(ln))
+
+        # Linha compacta auto-contida (ex: "5 LDs Giana + ... R$ 500") após conta já fechada
+        is_self_contained = (ln_ld_cnt or ln_ld_mon) and (ln_price or ln_album)
+        cur_complete = has_ld and (has_price or has_album)
+
+        should_break = False
+        if cur:
+            if cur_complete and (ln_head or ln_ld_cnt or is_self_contained or (saw_blank and ln_ld_mon)):
+                should_break = True
+            elif has_ld_cnt and ln_ld_cnt and (has_price or has_album or ln_price or saw_blank):
+                should_break = True
+            elif has_price and is_self_contained:
+                should_break = True
+            elif has_album and ln_album and has_ld and (ln_ld_cnt or ln_ld_mon or ln_head):
+                should_break = True
+            elif has_ld and has_price and ln_price and not ln_album and (ln_ld_cnt or ln_ld_mon):
+                should_break = True
+
+        if should_break:
+            flush()
+
+        cur.append(ln)
+        if ln_ld_cnt or ln_ld_mon:
+            has_ld = True
+        if ln_ld_cnt:
+            has_ld_cnt = True
+        if ln_price:
+            has_price = True
+        if ln_album:
+            has_album = True
+        saw_blank = False
+
+    flush()
+
+    valid: list[str] = []
+    for b in blocks:
+        txt = "\n".join(b).strip()
+        if not _block_is_offer_like(txt):
+            continue
+        if shared_srv and parse_server(txt) == "Não informado":
+            txt = f"{shared_srv}\n{txt}"
+        valid.append(txt)
+    return valid if len(valid) >= 2 else [t]
+
+
 def split_offers(text: str, is_fb: bool = False, vendor: str = "") -> list[str]:
-    """Divide listas multi-contas de WhatsApp ou Facebook em ofertas independentes."""
+    """Divide listas multi-contas de WhatsApp ou Facebook em ofertas independentes (3 camadas)."""
     t = _clean_fb_ui(text, vendor) if is_fb else (text or "").strip()
     if not t:
         return []
@@ -88,79 +277,40 @@ def split_offers(text: str, is_fb: bool = False, vendor: str = "") -> list[str]:
         else:
             return []
 
-    # Listas explícitas do Facebook
-    if is_fb:
-        if "ACC 01." in t and "ACC 02." in t:
-            parts = [p.strip() for p in re.split(r"(?=ACC\s+0?\d+\.)", t) if p.strip().startswith("ACC ")]
-            if len(parts) > 1:
-                return parts
-        if re.search(r"(?:^|\n)1°\s*-?", t) and re.search(r"\n2°\s*-?", t):
-            parts = [f"GLOBAL {p.strip()}" for p in re.split(r"(?=(?:^|\n)\d°\s*-?)", t) if re.match(r"^\d°", p.strip())]
-            if len(parts) > 1:
-                return parts
-        if "*[1]*" in t and "*[2]*" in t:
-            parts = [p.strip() for p in re.split(r"(?=\*\[\d+\]\*)", t) if p.strip().startswith("*[")]
-            if len(parts) > 1:
-                return parts
-        if re.search(r"(?:^|\n)Conta\s+1\s*:", t, re.I) and re.search(r"\nConta\s+2\s*:", t, re.I):
-            parts = [p.strip() for p in re.split(r"(?=(?:^|\n)Conta\s+\d+\s*:)", t, flags=re.I) if p.strip().lower().startswith("conta ")]
-            if len(parts) > 1:
-                return parts
-        if re.search(r"\n1\.\s+2LD", t) and re.search(r"\n2\.\s+3LD", t):
-            parts = [p.strip() for p in re.split(r"(?=(?:^|\n)\d+\.\s+\dLD)", t) if re.match(r"^\d+\.\s+\dLD", p.strip())]
-            if len(parts) > 1:
-                return parts
-        if "VENDO contas starteds" in t:
-            out = [
-                f"GLOBAL STARTER {ln.strip()}"
-                for ln in t.splitlines()
-                if "+" in ln and re.search(r"\d+\s*\+\s*mid", ln, re.I) and "vendid" not in ln.lower()
-            ]
-            if out:
-                return out
-        if len(re.findall(r"\bcheap\b", t, re.I)) >= 2:
-            parts = [p.strip() for p in re.split(r"(?=\bcheap\b)", t, flags=re.I) if p.strip().lower().startswith("cheap")]
-            if len(parts) > 1:
-                return parts
-        return [t]
+    if is_fb and "VENDO contas starteds" in t:
+        out = [
+            f"GLOBAL STARTER {ln.strip()}"
+            for ln in t.splitlines()
+            if "+" in ln and re.search(r"\d+\s*\+\s*mid", ln, re.I) and "vendid" not in ln.lower()
+        ]
+        if out:
+            return out
+    if is_fb and len(re.findall(r"\bcheap\b", t, re.I)) >= 2:
+        parts = [p.strip() for p in re.split(r"(?=\bcheap\b)", t, flags=re.I) if p.strip().lower().startswith("cheap")]
+        if len(parts) > 1:
+            return parts
 
-    # Listas do WhatsApp: primeiro separa divisores longos ---- ou LISTA N
-    stage_parts = re.split(r"-{5,}|\nLISTA\s+\d+\n", t) if ("-----" in t or "\nLISTA " in t) else [t]
-    wpp_patterns = [
-        r"(?=(?:^|\n)\s*(?:OFERTA\s+\d+\s*-|(?:\d{2}|[01]\d)\s*[-–]))",
-        r"(?=(?:^|\n)\s*CONTA\s+\d+\s*:)",
-        r"(?=(?:^|\n)\s*\[0*\d+\]\s+)",
-        r"(?=(?:^|\n)\s*ACC\s+0?\d+\.)",
-        r"(?=(?:^|\n)\s*\*?0?\d\*?\s*(?:GLOBAL|\d+\s*LDs?))",
-        r"(?=(?:^|\n)\s*\d\)\s+GLOBAL)",
-        r"(?=(?:^|\n)\s*VENDO\s+(?:SUPER|MEGA|DUAL|CONTA\s+INICIAL|GLOBAL|CONTA\s+GLOBAL))",
-        r"(?=(?:^|\n)\s*(?:ACC\s+GLOBAL|VENDO\s+ACC\s+GLOBAL|INSANE\s+ACC|INSANE\s+COMBO|ENDGAME\s+INSANA))",
-        r"(?=(?:^|\n)\s*GLOBAL\s+\d+\s+LDS?\b)",
-        r"(?=(?:^|\n)\s*Vendendo\s+conta\s+Europe|(?=\nConta\s+Europe))",
-        r"(?=(?:^|\n)\s*(?:Trinity\+Elenoa|Kovarci\+sylvia|Shazam\+qlin|1ª:|Double LD Starter))",
-    ]
+    # Passo 0: divisores explícitos (----, ====, ____, LISTA N)
+    stage_parts = [p.strip() for p in DIVIDER_SPLIT_RE.split(t) if p.strip()]
+    if not stage_parts:
+        stage_parts = [t]
+
     final_parts: list[str] = []
     for sp in stage_parts:
-        sp = sp.strip()
-        if not sp:
-            continue
-        matched = False
-        for pat in wpp_patterns:
-            parts = [p.strip() for p in re.split(pat, sp, flags=re.I) if p.strip()]
-            if len(parts) > 1:
-                for p in parts:
-                    if (
-                        re.match(r"^(?:16 NOVAS CONTAS|LISTA|BROKER SERVICES|VENDO CONTAS GB|ACEITO TROCA|Venda ou troca 3 contas|Vendo essas duas|\d{2}\s*$)", p, re.I)
-                        and not URL_RE.search(p)
-                        and not re.search(r"\d+\s*(?:\+|R\$|USD)", p, re.I)
-                    ):
-                        continue
-                    final_parts.append(p)
-                matched = True
-                break
-        if not matched:
-            final_parts.append(sp)
-    return final_parts
+        # Passo 1: marcadores explícitos de item
+        p1 = _split_by_repeated_markers(sp)
+        for sub in p1:
+            # Passo 2: máquina de estados estrutural (pega listas sem numeração/padrão fixo)
+            p2 = _split_by_state_machine(sub)
+            for item in p2:
+                if (
+                    re.match(r"^(?:16 NOVAS CONTAS|LISTA|BROKER SERVICES|VENDO CONTAS GB|ACEITO TROCA|Venda ou troca 3 contas|Vendo essas duas|\d{2}\s*$)", item, re.I)
+                    and not URL_RE.search(item)
+                    and not re.search(r"\d+\s*(?:\+|R\$|USD)", item, re.I)
+                ):
+                    continue
+                final_parts.append(item)
+    return final_parts or [t]
 
 
 def _num_br(raw: str, kflag: bool = False) -> float | None:
@@ -228,9 +378,9 @@ def parse_price_and_lang(
                     return float(brl), f"[LATAM] {orig_txt} {cur_code} (~R$ {brl})", False, "es", cur_code
 
     # 2. Promoção explícita em R$ (BR)
-    promo = re.search(r"(?:por(?:\s+apenas)?)\s*(?:R\$\s*)?([\d.,]+)", chunk, re.I)
+    promo = re.search(r"(?:por(?:\s+apenas)?)\s*(?:R\$\s*)?([\d.,]+)\s*(k)?\b", chunk, re.I)
     if promo and not is_latam and ("usd" not in low and "$" not in low or "r$" in low):
-        val = _num_br(promo.group(1))
+        val = _num_br(promo.group(1), kflag=bool(promo.group(2)))
         if val is not None and 15 <= val <= 100000:
             return val, f"Promo (R$ {int(val)})", False, "pt", "BRL"
 
@@ -299,6 +449,18 @@ def parse_price_and_lang(
             val = _num_br(raw, kflag=bool(kflag))
             if val is not None and 15 <= val <= 100000:
                 return val, "", False, "pt", "BRL"
+
+    # Fallback para listas enxutas (ex: "7 lds Giana + ... 950" ou "8 lds 1.200" ou "5 lds 1k")
+    if LD_LEXICON_RE.search(chunk) or _line_has_ld_count(chunk):
+        for ln in reversed(chunk.splitlines()):
+            s = URL_RE.sub("", ln).strip()
+            if not s or re.search(r"\b(?:cristal|mana|scroll|pergaminho|ms\b|swift|vio|despair|spd|speed|dias|days|6\*|nat\s*5|toa|100f|moedas|devilmon|reap)\b", s, re.I):
+                continue
+            m_tail = re.search(r"(?:[-–:=|]\s*|\s+)([\d.,]+)\s*(k)?\s*(?:mid\s*incluso)?\s*[\.\!\)]*$", s, re.I)
+            if m_tail:
+                val = _num_br(m_tail.group(1), kflag=bool(m_tail.group(2)))
+                if val is not None and 80 <= val <= 15000:
+                    return val, "", False, "pt", "BRL"
     return None, "A combinar", False, "pt", "BRL"
 
 
@@ -320,8 +482,13 @@ def parse_qtd_lds(chunk: str) -> int | None:
         r"Monstros\s+L&?N?D\s*\((\d{1,2})\)",
     )):
         for m in re.finditer(pat, chunk, re.I):
+            line_start = chunk.rfind("\n", 0, m.start()) + 1
+            line_end = chunk.find("\n", m.end())
+            full_line = chunk[line_start : (len(chunk) if line_end == -1 else line_end)]
+            if SCROLL_RESOURCE_RE.search(full_line):
+                # Evita confundir "20 LDs" (pergaminhos LD na sumonada) com 20 monstros Nat5 LD
+                continue
             if idx == 0:
-                line_start = chunk.rfind("\n", 0, m.start()) + 1
                 before_on_line = chunk[line_start:m.start()]
                 if (m.group(0).lstrip().startswith("+") or re.search(r"\+\s*$", before_on_line)) and LD_LEXICON_RE.search(before_on_line):
                     # Evita confundir soma parcial (ex: "Velaska + Lucifer + 4 LDs") com total de LDs
@@ -479,6 +646,21 @@ def normalize_records_with_quarantine(
             pvp_str = " | ".join(dict.fromkeys(p.strip() for p in pvp_parts[:4]))
             if album:
                 pvp_str = f"{pvp_str} | {album}".strip(" |")
+
+            # Rede de segurança (Camada 3): sinaliza na quarentena se um bloco ainda parece conter 2+ contas
+            if (
+                sum(1 for ln in ch.splitlines() if _line_has_price(ln)) >= 2
+                and sum(1 for ln in ch.splitlines() if _line_has_ld_count(ln)) >= 2
+            ):
+                quarantined.append({
+                    "origem": origem,
+                    "vendedor": vendedor,
+                    "data_post": data_post,
+                    "coletado_em": coletado_em,
+                    "texto_bruto": ch.strip()[:900],
+                    "link_post": base_link,
+                    "motivo": "multi_conta_nao_dividida",
+                })
 
             out.append({
                 "origem": origem,

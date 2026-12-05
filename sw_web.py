@@ -45,6 +45,7 @@ def _read_status() -> dict:
                 if len(cols) >= 2:
                     rows = dict(cur.execute(f"SELECT {cols[0]}, {cols[1]} FROM radar_meta").fetchall())
                     info["wpp_last_scan"] = rows.get("wpp_last_scan_ts")
+                    info["wpp_live_heartbeat"] = rows.get("wpp_live_heartbeat")
                     info["fb_last_scan"] = rows.get("fb_last_scan_ts")
             conn.close()
         except Exception as exc:

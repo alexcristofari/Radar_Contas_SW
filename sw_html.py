@@ -243,8 +243,11 @@ HTML_TEMPLATE = """<!doctype html>
       <button class="pill" id="btn-reset" type="button">Limpar filtros</button>
     </div>
     <div class="recent-bar" id="recent-bar">
-      <span class="muted" style="font-weight:600">Adicionadas em:</span>
-      <button class="pill active" data-window="all" type="button">Todas (por chegada)</button>
+      <span class="muted" style="font-weight:600">Mostrar:</span>
+      <button class="pill active" data-rmode="added" type="button">✨ Inéditas (descobertas)</button>
+      <button class="pill" data-rmode="seen" type="button">♻️ Últimas Postadas / Reposts</button>
+      <span class="muted" style="margin-left:6px;font-weight:600">Período:</span>
+      <button class="pill active" data-window="all" type="button">Todas</button>
       <button class="pill" data-window="6" type="button">Últimas 6h</button>
       <button class="pill" data-window="24" type="button">Últimas 24h</button>
       <button class="pill" data-window="48" type="button">Últimas 48h</button>
@@ -354,7 +357,7 @@ const shortOrigin = o => String(o || "")
   .replace(/WhatsApp \\(MERCADO SWBR\\)/g, "WPP Mercado");
 
 const state = {
-  view: "recent", recentWindow: "all",
+  view: "recent", recentMode: "added", recentWindow: "all",
   srvTab: "Global", ldCollapsed: false, qCollapsed: true,
   q: "", sort: "recent", srv: "", lds: "", orig: "",
   focus58: false, urgent: false, lucifer: false, below: false, p1000: false, p1500: false, no_foreign: false
@@ -471,7 +474,8 @@ function renderAccounts() {
     if (state.view === "focus" && (a.qtd_lds ?? -1) < 5) return false;
     if (state.view === "recent" && state.recentWindow !== "all") {
       const lim = Number(state.recentWindow);
-      if (a.added_hours_ago == null || a.added_hours_ago > lim) return false;
+      const hrs = state.recentMode === "seen" ? a.last_seen_hours_ago : a.added_hours_ago;
+      if (hrs == null || hrs > lim) return false;
     }
     if (state.srv && a.srv_norm !== state.srv) return false;
     if (state.orig && !a.origens.toLowerCase().includes(state.orig.toLowerCase())) return false;
@@ -496,7 +500,12 @@ function renderAccounts() {
 
   const numOrInf = (v, desc = false) => v == null ? (desc ? -1e12 : 1e12) : v;
   list.sort((a, b) => {
-    if (state.sort === "recent") return (b.added_ts - a.added_ts) || (b.id - a.id);
+    if (state.sort === "recent") {
+      if (state.view === "recent" && state.recentMode === "seen") {
+        return (b.last_seen_ts - a.last_seen_ts) || (b.id - a.id);
+      }
+      return (b.added_ts - a.added_ts) || (b.id - a.id);
+    }
     if (state.sort === "pct") return numOrInf(a.pct_vs_p50) - numOrInf(b.pct_vs_p50) || a.rank - b.rank || numOrInf(a.preco_brl) - numOrInf(b.preco_brl);
     if (state.sort === "prio") return a.rank - b.rank || numOrInf(a.pct_vs_p50) - numOrInf(b.pct_vs_p50) || numOrInf(a.preco_brl) - numOrInf(b.preco_brl);
     if (state.sort === "price_asc") return (a.foreign - b.foreign) || numOrInf(a.preco_brl) - numOrInf(b.preco_brl);
@@ -516,7 +525,10 @@ function renderAccounts() {
     const infoText = infoParts.join(" • ") || "—";
     const origShort = shortOrigin(a.origens || "—");
     const newTag = (a.added_hours_ago != null && a.added_hours_ago <= 6) ? '<span class="b-new">NOVA</span>' : "";
-    const addedShort = a.primeira_vez_visto ? a.primeira_vez_visto.replace(/\\/\\d{4}/, "") : "—";
+    const showSeen = (state.view === "recent" && state.recentMode === "seen");
+    const tsRaw = showSeen ? (a.ultima_vez_visto || a.primeira_vez_visto) : a.primeira_vez_visto;
+    const tsShort = tsRaw ? tsRaw.replace(/\\/\\d{4}/, "") : "—";
+    const repostTag = (showSeen && a.vezes_visto > 1) ? ` <span class="muted">(${a.vezes_visto}×)</span>` : "";
     return `<tr>
       <td><span class="badge ${tierBadgeClass(a.alert_tier)}">${esc(a.badge)}</span>${newTag}</td>
       <td>${esc(a.srv_norm)}</td>
@@ -525,7 +537,7 @@ function renderAccounts() {
       <td>${renderVsCell(a)}</td>
       <td title="${esc(infoText)}"><div class="clamp muted" style="color:var(--text)">${esc(infoText)}</div></td>
       <td title="${esc(a.vendedores + ' | ' + a.origens)}"><div class="clamp"><strong>${esc(a.vendedores || "—")}</strong> <span class="muted">• ${esc(origShort)}</span></div></td>
-      <td><div style="font-size:11.5px;font-weight:600">${esc(addedShort)}</div><div class="muted">${esc(a.data_post || "")}</div>${link ? `<a class="open-link" href="${esc(link)}" target="_blank" rel="noopener">Abrir</a>` : ""}</td>
+      <td><div style="font-size:11.5px;font-weight:600">${esc(tsShort)}${repostTag}</div><div class="muted">${esc(a.data_post || "")}</div>${link ? `<a class="open-link" href="${esc(link)}" target="_blank" rel="noopener">Abrir</a>` : ""}</td>
     </tr>`;
   }).join("") : '<tr><td colspan="8" class="empty">Nenhuma conta encontrada com os filtros atuais.</td></tr>';
 
@@ -536,9 +548,15 @@ function renderAccounts() {
 }
 
 document.querySelectorAll("#view-tabs .view-tab").forEach(b => b.onclick = () => setView(b.dataset.view));
-document.querySelectorAll("#recent-bar .pill").forEach(b => b.onclick = () => {
+document.querySelectorAll("#recent-bar .pill[data-rmode]").forEach(b => b.onclick = () => {
+  state.recentMode = b.dataset.rmode;
+  document.querySelectorAll("#recent-bar .pill[data-rmode]").forEach(x => x.classList.toggle("active", x === b));
+  document.getElementById("view-heading").textContent = state.recentMode === "seen" ? "Últimas Postadas / Reposts" : "Contas Mais Recentes Adicionadas";
+  renderAccounts();
+});
+document.querySelectorAll("#recent-bar .pill[data-window]").forEach(b => b.onclick = () => {
   state.recentWindow = b.dataset.window;
-  document.querySelectorAll("#recent-bar .pill").forEach(x => x.classList.toggle("active", x === b));
+  document.querySelectorAll("#recent-bar .pill[data-window]").forEach(x => x.classList.toggle("active", x === b));
   renderAccounts();
 });
 document.getElementById("btn-toggle-ld").onclick = e => {
@@ -632,9 +650,13 @@ def build_dashboard_payload(conn) -> dict:
         qtd = d.get("qtd_lds")
         r_por_ld = round(p_now / qtd) if (not foreign and p_now and p_now > 0 and qtd and qtd >= 1) else None
         first_seen = d.get("primeira_vez_visto") or d.get("ultima_vez_visto") or ""
+        last_seen = d.get("ultima_vez_visto") or first_seen
         added_dt = sw_db._parse_dt(first_seen)
+        last_dt = sw_db._parse_dt(last_seen)
         added_ts = int(added_dt.timestamp() * 1000) if added_dt != datetime.min else 0
+        last_seen_ts = int(last_dt.timestamp() * 1000) if last_dt != datetime.min else added_ts
         added_hours_ago = round(max(0.0, (now_dt - added_dt).total_seconds() / 3600.0), 2) if added_dt != datetime.min else None
+        last_seen_hours_ago = round(max(0.0, (now_dt - last_dt).total_seconds() / 3600.0), 2) if last_dt != datetime.min else added_hours_ago
 
         if alert["urgent"]:
             urgent_cnt += 1
@@ -679,9 +701,12 @@ def build_dashboard_payload(conn) -> dict:
             "origens": d.get("origens") or "",
             "data_post": d.get("data_post") or "",
             "primeira_vez_visto": first_seen,
-            "ultima_vez_visto": d.get("ultima_vez_visto") or "",
+            "ultima_vez_visto": last_seen,
+            "vezes_visto": int(d.get("vezes_visto") or 1),
             "added_ts": added_ts,
+            "last_seen_ts": last_seen_ts,
             "added_hours_ago": added_hours_ago,
+            "last_seen_hours_ago": last_seen_hours_ago,
             "link": d.get("link_post") or d.get("album_url") or "",
         })
 

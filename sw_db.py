@@ -1094,6 +1094,23 @@ def upsert_posts(conn: sqlite3.Connection, posts: list[dict], default_origem: st
                         cleaned_obs = re.sub(r'📉 Baixou de [^|]+\|?\s*', '', final_obs).strip()
                         final_obs = f"{drop_tag} | {cleaned_obs}" if cleaned_obs else drop_tag
 
+            # Re-alerta inteligente para repost de conta quente (Foco 5-8+ / Jackpot) após >=20h ou novo vendedor
+            if not reset_discord and int(existing["discord_notificado"] or 0) == 1:
+                prev_seen_dt = _parse_dt(existing["ultima_vez_visto"] or "")
+                cur_seen_dt = _parse_dt(coletado_em)
+                hours_since = ((cur_seen_dt - prev_seen_dt).total_seconds() / 3600.0) if (prev_seen_dt != datetime.min and cur_seen_dt != datetime.min) else 0.0
+                new_vendor_appeared = bool(vendedor and new_vendedores != (existing["vendedores"] or ""))
+                if hours_since >= 20.0 or new_vendor_appeared:
+                    probe_row = dict(existing)
+                    probe_row["preco_brl"] = final_p
+                    probe_row["obs_preco"] = final_obs
+                    al = evaluate_alert(probe_row, is_bargain=False)
+                    if al["urgent"] and al["tier"] in ("jackpot", "focus_5_8", "duo_premium"):
+                        reset_discord = 1
+                        touched_ids.add(aid)
+                        if "♻️ Repost" not in final_obs:
+                            final_obs = f"♻️ Repost | {final_obs}".strip(" |")
+
             conn.execute(
                 """UPDATE anuncios SET ultima_vez_visto=?, data_post=?, vezes_visto=vezes_visto+1, origens=?,
                    vendedores=?, servidor=?, swift_max=?, runas_speed=?, pvp_extras=?, album_url=?, link_post=?,

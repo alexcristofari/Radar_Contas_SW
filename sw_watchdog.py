@@ -18,6 +18,7 @@ DATA_DIR = BASE_DIR / "dados"
 DEFAULT_DB = DATA_DIR / "sw_mercado.db"
 DEFAULT_ENV = BASE_DIR / ".env"
 LOCK_PATH = DATA_DIR / "radar.lock"
+WPP_LIVE_LOCK = DATA_DIR / "wpp_live.lock"
 BACKUP_DIR = DATA_DIR / "backups"
 WEB_STATUS_URL = "http://127.0.0.1:8080/status"
 
@@ -32,13 +33,28 @@ def _pid_alive(pid: int) -> bool:
         return False
 
 
-def _kill_stale_profile_chromes(min_age_minutes: int = 15) -> int:
-    """Encerra apenas chrome.exe órfãos dos perfis do Radar (wpp_profile/fb_profile) abertos há mais de N min."""
+def _wpp_live_pid() -> int:
+    if not WPP_LIVE_LOCK.exists():
+        return 0
+    try:
+        info = json.loads(WPP_LIVE_LOCK.read_text(encoding="utf-8"))
+        pid = int(info.get("pid") or 0)
+        return pid if _pid_alive(pid) else 0
+    except Exception:
+        return 0
+
+
+def _kill_stale_profile_chromes(min_age_minutes: int = 15, include_wpp: bool = False) -> int:
+    """Encerra chrome.exe órfãos dos perfis do Radar (respeitando wpp_profile quando o modo ao vivo está ativo)."""
+    cond = (
+        "($_.CommandLine -like '*fb_profile*' -or $_.CommandLine -like '*wpp_profile*')"
+        if include_wpp
+        else "$_.CommandLine -like '*fb_profile*'"
+    )
     ps = (
         f"$cut = (Get-Date).AddMinutes(-{int(min_age_minutes)}); "
         "$procs = Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | Where-Object { "
-        "($_.CommandLine -like '*wpp_profile*' -or $_.CommandLine -like '*fb_profile*') -and "
-        "$_.CommandLine -notlike '*--type=*' -and $_.CreationDate -lt $cut }; "
+        f"{cond} -and $_.CommandLine -notlike '*--type=*' -and $_.CreationDate -lt $cut }}; "
         "$n = 0; foreach ($p in $procs) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue; $n++ }; "
         "Write-Output $n"
     )
@@ -50,6 +66,36 @@ def _kill_stale_profile_chromes(min_age_minutes: int = 15) -> int:
     except Exception:
         pass
     return 0
+
+
+def check_and_heal_wpp_live(conn) -> tuple[bool, str]:
+    """Garante que o daemon WhatsApp Ao Vivo (RadarSW_WhatsApp) esteja ativo e com heartbeat recente."""
+    pid = _wpp_live_pid()
+    hb = _parse_ts(sw_db.get_meta(conn, "wpp_live_heartbeat"))
+    hb_ok = bool(hb and (datetime.now() - hb).total_seconds() < 600)
+    if pid and hb_ok:
+        return True, f"live_ok (pid={pid})"
+    # Daemon caiu ou travou >10 min sem heartbeat: limpa e reinicia tarefa
+    if pid:
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=8)
+    _kill_stale_profile_chromes(min_age_minutes=0, include_wpp=True)
+    try:
+        WPP_LIVE_LOCK.unlink(missing_ok=True)
+    except OSError:
+        pass
+    try:
+        subprocess.run(
+            ["powershell", "-NoProfile", "-Command", "Start-ScheduledTask -TaskName 'RadarSW_WhatsApp'"],
+            capture_output=True,
+            timeout=10,
+        )
+        time.sleep(6)
+    except Exception:
+        pass
+    new_pid = _wpp_live_pid()
+    if new_pid:
+        return True, f"restarted_ok (pid={new_pid})"
+    return False, "wpp_live_down"
 
 
 def heal_stale_lock_and_zombies() -> list[str]:
@@ -77,7 +123,7 @@ def heal_stale_lock_and_zombies() -> list[str]:
                 LOCK_PATH.unlink(missing_ok=True)
             except OSError:
                 pass
-    killed = _kill_stale_profile_chromes(min_age_minutes=15)
+    killed = _kill_stale_profile_chromes(min_age_minutes=15, include_wpp=not bool(_wpp_live_pid()))
     if killed:
         actions.append(f"Encerrado(s) {killed} Chrome zumbi do Radar (>15 min)")
     return actions
@@ -206,8 +252,15 @@ def main() -> None:
             fx_usd = float(fx.get("USD", sw_db.USD_TO_BRL))
             now_dt = datetime.now()
 
+            # Verifica e auto-cura daemon WhatsApp Ao Vivo
+            wpp_live_ok, wpp_live_st = check_and_heal_wpp_live(conn)
+            if wpp_live_st.startswith("restarted"):
+                actions.append(f"Daemon WhatsApp Ao Vivo reiniciado ({wpp_live_st})")
+            elif not wpp_live_ok:
+                issues.append(("wpp_live_down", "Daemon WhatsApp Ao Vivo fora do ar", "O processo `sw_wpp_live.py` não subiu após reinício automático de `RadarSW_WhatsApp`."))
+
             # Verifica atraso nas coletas (stale > 2.5h)
-            for mode, meta_k, label in (("wpp", "wpp_last_scan_ts", "WhatsApp"), ("fb", "fb_last_scan_ts", "Facebook")):
+            for mode, meta_k, label in (("fb", "fb_last_scan_ts", "Facebook"),):
                 last_dt = _parse_ts(sw_db.get_meta(conn, meta_k))
                 if last_dt is None:
                     continue

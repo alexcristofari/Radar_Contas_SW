@@ -247,7 +247,7 @@ def _extract_visible_posts(page) -> list[dict]:
                 }
             }
 
-            const fullText = (el.innerText || '').trim().slice(0, 4500);
+            const fullText = (el.innerText || '').trim().slice(0, 12000);
             const cleanLines = fullText
                 .split(/\\n+/)
                 .map(s => s.replace(/[\\u034f\\u200b]/g, '').trim())
