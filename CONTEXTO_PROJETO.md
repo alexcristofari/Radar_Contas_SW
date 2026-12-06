@@ -1,95 +1,104 @@
 # Contexto Completo — Radar de Contas SW
 
-Este arquivo concentra todas as decisões, regras de negócio, arquitetura e próximos passos definidos para o projeto **Radar de Contas SW**, permitindo continuar o desenvolvimento em qualquer máquina (ex.: notebook dedicado 24/7).
+Este arquivo concentra todas as decisões, regras de negócio, arquitetura atual em produção e fluxo de trabalho entre o **PC principal (desenvolvimento/análise)** e o **notebook dedicado 24/7 (produção)** para o projeto **Radar de Contas SW**.
+
+> Veja também [PLANO_EVOLUCAO_AUTONOMIA.md](./PLANO_EVOLUCAO_AUTONOMIA.md) para o roadmap de melhorias futuras e status do que já foi concluído.
 
 ---
 
 ## 1. Objetivo do Usuário & Estratégia de Compra/Revenda
 
-O usuário compra contas de **Summoners War** subprecificadas no Brasil (e futuramente na América Latina) para revender no mercado internacional (G2G, Eldorado, PlayerAuctions) com margem em dólar.
+O usuário compra contas de **Summoners War** subprecificadas no **Brasil e América Latina (LATAM)** para revender no mercado internacional (**G2G, Eldorado, PlayerAuctions**) com margem em dólar.
 
-### Referência de Pisos Internacionais (Global, observado em 04/12/2026)
-- **4 LDs Global:** **US\$ 41 – US\$ 68** (G2G / Eldorado — piso de *starter* pelada ~US\$ 41–44; mid inicial ~US\$ 68).
-- **5 LDs Global:** **US\$ 75 – US\$ 127** (G2G / Eldorado).
-- **6 LDs Global reais:** **US\$ 185 – US\$ 259** (G2G / Eldorado — maior salto de margem).
-- **1 LD Lúcifer puro:** aparece por ~US\$ 25 na PlayerAuctions, por isso **1 LD solo nunca dispara alerta urgente**.
+### Referência de Pisos Internacionais (Global, G2G / Eldorado — `sw_db.G2G_FLOOR_USD`)
+- **4 LDs Global:** **US\$ 41 – US\$ 68**
+- **5 LDs Global:** **US\$ 75 – US\$ 127**
+- **6 LDs Global:** **US\$ 185 – US\$ 259**
+- **7 LDs Global:** **US\$ 260 – US\$ 360**
+- **8+ LDs Global:** **US\$ 350 – US\$ 500+**
+- **Calibração automática de revenda (`sw_db.estimate_resale_margin`):**
+  - Fator por servidor: `Global = 1,00×` • `Europa = 0,85×` • `Ásia = 0,80×` • `N/I = 0,90×`.
+  - Bônus conservador (teto `+35%`): `+15%` Lúcifer • `+8%` por Tier S/S+ (até `+16%`) • `+10%` Swift `225+`.
+  - Líquido estimado após taxas G2G/Eldorado (`0,88×`) convertido pelo **câmbio diário ao vivo** (`radar_meta["fx_rates_json"]`).
 
-### Regras de Alerta (`@everyone` no Discord vs. Silencioso) — `sw_db.evaluate_alert`
-- **1 LD:** sempre silencioso (mesmo Lúcifer).
-- **2 LDs:** silencioso, **exceto** se tiver **Lúcifer** ou **2× Tier S / S+** (ex.: `Nephthys + Asima`, `Lora + Nicki`) → `duo_premium` (**`@everyone`**).
-- **3+ LDs com Lúcifer:** **`jackpot` (`@everyone`)** quando `preco_brl <= R$ 1.000` (ou sem preço/"A combinar"). Acima de R\$ 1.000 entra silencioso.
-- **Alvos Diretos (`target`, `@everyone`) por quantidade de LDs (sempre com teto de `R$ 1.000` para alertas gerais):**
-  - `3 LDs`: `<= R$ 200` (ou `<= R$ 250` com pelo menos 1 Tier S)
-  - `4 LDs`: `<= R$ 300` (ou `<= R$ 350` com pelo menos 1 Tier S)
-  - `5 LDs`: `<= R$ 400`
-  - `6 LDs`: `<= R$ 900`
-  - `7+ LDs`: `<= R$ 1.000`
-- **Pechinchas / Quedas (`bargain` / `drop`, `@everyone`):** contas de 3+ LDs (ou Duo Premium) até `R$ 1.000` com desconto relevante (`>= 30%` abaixo da mediana `P50` da faixa) ou queda significativa de preço.
-- **Contas estrangeiras (USD / EUR):** sempre silenciosas (`foreign` / `lucifer_usd`).
-- **Teto prático de compra em busca manual:** usar a coluna **P25 (Barato)** da tabela por Qtd de LDs em `radar_sw.html` (já corrigida com **Média Limpa via filtro `1,5× IQR` de Tukey**).
+### Regras de Elegibilidade & Alerta (`sw_db.is_eligible_account` + `sw_db.evaluate_alert`)
+- **Filtro rígido de entrada (não catalogam nem notificam):**
+  - **0 LD e 1 LD (qualquer monstro, mesmo Lúcifer):** ignoradas.
+  - **2 LDs:** **só entram se tiverem Lúcifer**; qualquer 2 LDs sem Lúcifer é ignorada.
+  - Contas antigas fora dessa regra no SQLite foram arquivadas com `status = 'ignorado'`.
+- **Hierarquia de Alertas (`@everyone` no Discord):**
+  1. **`jackpot` (`👑`, rank 1):** Lúcifer + 3+ LDs até `R$ 2.000` (ou *A combinar*).
+  2. **`focus_5_8` (`🎯 FOCO PRINCIPAL`, rank 2 — `FOCUS_5_8_MAX_BRL`):**
+     - `5 LDs`: `<= R$ 550` (ou *A combinar* com Tier S/S+)
+     - `6 LDs`: `<= R$ 950` (ou *A combinar*)
+     - `7 LDs`: `<= R$ 1.300` (ou *A combinar*)
+     - `8+ LDs`: `<= R$ 1.800` (ou *A combinar*)
+  3. **`duo_premium` (`🔥`, rank 3):** `2 LDs` **com Lúcifer** até `R$ 1.000` (ou *A combinar*).
+  4. **`target` (`💎`, rank 4):** `3 LDs <= R$ 200` (`<= 250` com Tier S) ou `4 LDs <= R$ 300` (`<= 350` com Tier S).
+  5. **`bargain` / `drop` (`💎` / `📉`, rank 4):** desconto `<= -30%` vs Mediana `P50` ou queda `>= 15%` (teto `R$ 2.000` para 5+ LDs; `R$ 1.000` para 3–4 LDs / Duo Lúcifer).
+- **Re-alerta inteligente de Repost:** contas em `jackpot`, `focus_5_8` ou `duo_premium` repostadas após **`>= 20h`** ou por um **vendedor diferente** disparam novamente no Discord com tag **`♻️ Repost`**.
+- **Moedas LATAM vs. Gringas:** contas vindas de grupos LATAM (`MXN`, `COP`, `CLP`, `ARS`, `PEN`, `USD`, `EUR`) têm o preço convertido para `~R$` pelo câmbio diário e **participam normalmente dos alertas `@everyone`** se entrarem no range (sem distorcer as medianas BR, que usam apenas `moeda='BRL'`). Contas gringas em USD/EUR de grupos BR continuam silenciosas (`foreign` / `lucifer_usd`).
 
 ---
 
-## 2. Fontes Monitoradas Atualmente
+## 2. Fontes Monitoradas em Produção
 
-### WhatsApp Web (`sw_whatsapp.py`) — Somente os 4 grupos autorizados (nunca chats privados)
+### WhatsApp Web — Modo Ao Vivo (`sw_wpp_live.py` + `sw_whatsapp.py`)
+Somente os 4 grupos autorizados (nunca chats privados):
 1. `SÓ VENDAS 1! MERCADO SWBR`
 2. `SW - (Trocas e Vendas) 1`
 3. `Trocas/Vendas SW SHOP - 2`
 4. `MERCADO SWBR`
 
-### Facebook BR (`sw_facebook.py`)
-- Grupo principal BR: `https://www.facebook.com/groups/184067825291662?sorting_setting=CHRONOLOGICAL`
-
-### Grupos LATAM Pesquisados (para futura expansão multi-grupos + moedas MXN/ARS/COP/CLP/USD)
-1. `Summoners War : Trade - Sell - Buy : Español / English.` — ~9,5k membros, 90+ posts/dia, Público: `https://www.facebook.com/groups/396879707730210/`
-2. `SUMMONERS WAR V/C LATINOS.` — ~5k membros, 20+ posts/dia, Público: `https://www.facebook.com/groups/1125436481123834/`
-3. `C/V Summoners Wars Latino/ International` — ~24k membros, 10+ posts/dia, Privado: `https://www.facebook.com/groups/333070113553851/`
-4. `Summoners war (venta, cambio/sell, trade)` — ~1,8k membros, 10 posts/dia, Público: `https://www.facebook.com/groups/1353859201455747/`
-5. `Summoners War Gamers Hub | BTS` — 1,6k membros, Privado: `https://www.facebook.com/groups/SW.EspanolBST/`
-6. `SUMMONERS WAR MÉXICO` — ~1,5k membros, 2 posts/dia, Público: `https://www.facebook.com/groups/1661879197404531/`
-7. `Summoner Wars Colombia | Compra & Venta de Cuentas` — 936 membros, Público: `https://www.facebook.com/groups/1246525142071772/`
-8. `summoners war compra venta de cuentas latinos` — 839 membros, Público: `https://www.facebook.com/groups/410894416570179/`
-9. `Summoners War Chile: Compra/Venta/Intercambio` — 586 membros, Privado: `https://www.facebook.com/groups/335302830443421/`
+### Facebook Multi-Grupos (`fb_groups.json` + `sw_facebook.py`)
+Configurável sem mexer em código via `fb_groups.json` (sempre forçando ordenação **"Novos posts"**):
+- **Ativos (`enabled: true`):**
+  1. `FB BR Principal` (`184067825291662`, BR)
+  2. `FB LATAM ES/EN (9.5k)` (`396879707730210`, LATAM, Público)
+  3. `FB LATAM V/C Latinos (5k)` (`1125436481123834`, LATAM, Público)
+  4. `FB LATAM Venta/Cambio (1.8k)` (`1353859201455747`, LATAM, Público)
+- **Pré-cadastrados para ativar quando desejar (`enabled: false`):**
+  - `FB LATAM México (1.5k)` (`1661879197404531`)
+  - `FB LATAM Colombia (936)` (`1246525142071772`)
+  - `FB LATAM Privado 24k` (`333070113553851` — ativar após entrar no grupo)
 
 ---
 
-## 3. Arquitetura dos Arquivos
+## 3. Arquitetura Completa dos Arquivos
 
 | Arquivo | Função |
 | :--- | :--- |
-| `sw_run.py` | Orquestrador único com lock de processo (`dados/radar.lock`), execução incremental, cronometragem por etapa/grupo e alerta de sessão expirada. |
-| `sw_whatsapp.py` | Coletor Playwright (Chrome local persistente em `dados/wpp_profile`). Incremental **elástico até 36h** (`wpp_last_scan_ts - 45 min`), ajuste automático de scrolls (`18/35/55`), limpeza segura de locks órfãos e cronometragem por grupo (`wpp_last_timings`). |
-| `sw_facebook.py` | Coletor Playwright do Facebook (`dados/fb_profile`), parada antecipada ao encontrar **2 posts seguidos** já salvos no SQLite (`get_known_fb_links`), detecção passiva de login/checkpoint/CAPTCHA (nunca tenta burlar). |
-| `sw_parser.py` | Divide listas multi-contas (`1°/2°`, `01-`, `OFERTA 1-`, `ACC 01.`, `*[1]*`), extrai preços (inclusive coloquiais `faço/passo/no pix/40R$`), evita chutar `qtd_lds` quando há `+ friends / e companhia / + 4 LDs` parcial, filtra compradores (`*COMPRO`) e envia vendas sem estrutura para **Quarentena**. |
-| `sw_db.py` | Banco SQLite (`dados/sw_mercado.db`), dicionário de Tiers (`tiers_ld.json`), deduplicação por álbum/link/LDs e cross-vendedor, cálculo de mediana `P50`, `P25` e **Média Limpa (IQR `1,5×`)**, tabelas `quarentena` e `radar_meta`. |
-| `sw_discord.py` | Despachante Webhook Discord em lotes, classificação `@everyone` / silencioso e `send_session_alert` (cooldown 12h se WhatsApp/Facebook pedir re-login). |
-| `sw_fb_excel.py` | Importa JSON + quarentena no SQLite, gera `sw_contas_fb.xlsx` (3 abas), `radar_sw.html`, `tiers_ld.json` e dispara toasts Windows + Discord. Flags úteis: `--export-only` e `--dump-recent N`. |
-| `sw_html.py` | Gera o dashboard offline autocontido `radar_sw.html` (tema **Midnight Bloom**, tabela fixa compacta, clique para expandir, filtros por Tier/LDs/Lúcifer/Faixa de preço, tabela de referência por LD com **Média Limpa** e seção **Quarentena** recolhida no rodapé). |
-| `Conectar_WhatsApp.bat` / `Conectar_Facebook.bat` | Atalhos para autenticar uma única vez cada perfil local do Chrome. |
+| `sw_wpp_live.py` | **Daemon WhatsApp Ao Vivo (produção):** mantém 1 aba off-screen do Chrome aberta 24/7 (`dados/wpp_profile`), checa a barra lateral a cada **35s**, entra só em grupos com mensagem nova (+ varredura completa a cada 15 min), recicla o Chrome a cada 6h (8 GB RAM) e cede prioridade ao Facebook via `dados/radar.lock`. |
+| `sw_whatsapp.py` | Funções base do WhatsApp Web (`--login`, `_open_group`, `_dismiss_blocking_dialogs`, extração de mensagens e agrupamento inteligente que não gruda rajadas de contas de revendedores). |
+| `sw_facebook.py` | Coletor multi-grupos BR/LATAM (`fb_groups.json`, `dados/fb_profile`). Janela off-screen (`--window-position=-2400,-2400`) + passos curtos (`650px`) para o feed virtualizado, ordenação forçada em **"Novos posts"**, texto até `12.000` chars, **100% de links diretos (`/posts/<id>`)** via `set=pcb/gm` + fallback `hover()`, parada incremental por `known_posts` / `hours_cutoff`. |
+| `sw_parser.py` | **Divisor universal multi-contas em 3 camadas:** (1) marcadores explícitos (`1️⃣`, `#1`, `1)`, `CONTA 1`, divisores, emojis), (2) máquina de estados por âncoras repetidas (LD/preço/álbum), (3) sinalização `multi_conta_nao_dividida` na Quarentena. Suporta moedas LATAM/USD com câmbio ao vivo, `"6 lnd"`, `"700 pix"`, preços soltos em listas, proteção contra `"20 LDs"` (pergaminhos) e filtro `is_eligible_account`. |
+| `sw_db.py` | Banco SQLite (`dados/sw_mercado.db`), filtro de elegibilidade, `FOCUS_5_8_MAX_BRL`, re-alerta de repost (`>= 20h` ou novo vendedor), câmbio diário (`refresh_fx_rates`), margem G2G calibrada (`estimate_resale_margin`), mediana `P50`/`P25` + Média Limpa (`1,5× IQR`), `quarentena` e `radar_meta`. |
+| `sw_discord.py` | Despachante Webhook Discord em lotes, classificação `@everyone` / silencioso, campo **`💰 Revenda G2G (est.)`** nos embeds e alertas de sessão expirada (cooldown 12h). |
+| `sw_html.py` | Gera `radar_sw.html` (tema **Midnight Bloom**) com abas **🆕 Mais Recentes** (toggle **Inéditas** vs **Últimas Postadas / Reposts** + janela 6h/24h/48h), **🎯 Foco 5–8+ LDs** e **📊 Todas as Contas**, coluna **Piso G2G (US\$)**, margem por linha, câmbio atual no cabeçalho e Quarentena recolhida no rodapé. |
+| `sw_fb_excel.py` | Orquestra importação SQLite + exportação de `sw_contas_fb.xlsx` (apenas `status='ativo'`), `radar_sw.html`, `tiers_ld.json` e despacho Discord/Toast. Flags: `--export-only`, `--dump-recent N`. |
+| `sw_run.py` | Orquestrador CLI (`--mode fb/wpp/all --incremental/--full`) com `dados/radar.lock` e resumo de cronometragem por grupo. |
+| `sw_web.py` | Servidor HTTP local somente leitura (`0.0.0.0:8080`) com **allowlist estrita**: serve apenas `/` (`/radar_sw.html`), `/excel` (`/sw_contas_fb.xlsx`) e `/status` (JSON com `total_contas`, `wpp_live_heartbeat`, últimos scans). Bloqueia `.env`, `dados/` e `.py` (`404`). |
+| `sw_watchdog.py` | Watchdog 24/7 com auto-cura: atualiza câmbio diário (`open.er-api.com`), faz backup online do SQLite (`dados/backups/`, 7 dias), monitora heartbeat do `sw_wpp_live.py`, vigia `RadarSW_Web`, detecta atrasos/anomalias no Facebook, limpa locks/zumbis e só alerta no Discord se a auto-cura falhar. |
+| `fb_groups.json` | Lista editável de grupos do Facebook (BR e LATAM) com `enabled`, `region`, `default_currency` e `max_scrolls`. |
+| `rodar_radar_247.ps1` / `rodar_radar_oculto.vbs` | Wrappers ocultos com UTF-8 e rotação de logs (`dados/logs/radar_*.log`, máx 1 MB). |
+| `Ver_Status_Servidor.bat` / `Liberar_Firewall_Porta8080_Admin.bat` / `Conectar_*.bat` | Atalhos operacionais no Windows (status das tarefas/logs, liberação de porta 8080 para `LocalSubnet` e autenticação de sessões). |
 
 ---
 
-## 4. Decisões Técnicas Já Tomadas
-- **Sem visão/OCR de imagens por enquanto:** não vale o custo de latência e falsos positivos com transmogs; casos incompletos com sinal de venda caem na tabela `quarentena` do SQLite para revisão no rodapé de `radar_sw.html`.
-- **Estilo do código & preferência do usuário:** o usuário valoriza respostas diretas em PT-BR, postura **autônoma e propositiva** (opinar criticamente sobre melhorias com base em ROI para revenda), cronometragem real das varreduras e validação rigorosa de dados.
-- **Segredos e dados fora do Git:** `.env`, `dados/` (sessões, `sw_mercado.db` com ~446 contas, dumps JSON), `radar_sw.html` e `sw_contas_fb.xlsx` estão no `.gitignore`.
+## 4. Produção 24/7 no Notebook & Fluxo PC Principal ↔ Notebook
 
----
-
-## 5. Produção 24/7 no Notebook Dedicado (Ativo)
-O servidor 24/7 está rodando em produção no **Samsung Galaxy Book4 (`750XGK`)** na rede Wi-Fi local (IP `192.168.15.49`), com energia configurada para nunca suspender/hibernar na tomada, tampa fechada = nada a fazer e Proteção de Bateria (80%) ativada:
-
-1. **Agendador de Tarefas do Windows (execução oculta + rotação de logs em `dados/logs/`):**
-   - **`RadarSW_WhatsApp` (Modo Ao Vivo ~35s):** daemon contínuo (`sw_wpp_live.py` via `pythonw.exe`, `AtLogOn`) mantendo 1 aba off-screen do WhatsApp Web aberta, checando a barra lateral a cada **35s** (só abre grupos com mensagem nova + varredura completa de segurança a cada 15 min) e reciclando o Chrome a cada 6h para poupar RAM.
-   - **`RadarSW_Facebook`:** a cada **20 min** (`:10`, `:30`, `:50`) — multi-grupos configuráveis via `fb_groups.json` (BR Principal + 3 grupos públicos LATAM ativos), ordenação forçada em **"Novos posts"**, janela off-screen com passos curtos (`650px`), captura 100% de links diretos (`/posts/<id>`), texto até 12.000 chars e conversão de moedas LATAM (`MXN`, `COP`, `CLP`, `ARS`, `PEN`, `USD`).
-   - **`RadarSW_Watchdog`:** a cada **2h** (`:05`) — `sw_watchdog.py` faz câmbio diário automático, backup online do SQLite (`dados/backups/`, 7 dias), verifica saúde do daemon WhatsApp Ao Vivo, do servidor Web e do Facebook, e só alerta no Discord se a auto-cura falhar.
-   - **`RadarSW_Web`:** `sw_web.py` na porta `8080` (`AtLogOn`, somente leitura com allowlist bloqueando `.env` e `dados/`):
-     - Painel: `http://192.168.15.49:8080/radar_sw.html`
-     - Excel: `http://192.168.15.49:8080/excel`
-     - Status: `http://192.168.15.49:8080/status`
-2. **Parser Universal, Filtragem & Foco (`sw_parser.py` / `sw_db.py`):**
-   - **Divisor universal multi-contas (3 camadas):** marcadores explícitos (inclusive emojis `1️⃣..9️⃣`), máquina de estados por âncoras repetidas (LD/preço/álbum) e rede de segurança na quarentena (`multi_conta_nao_dividida`). Proteção contra confundir `"20 LDs"` (pergaminhos) com monstros LD5.
-   - **Desconsideradas:** `0 LD`, `1 LD` (qualquer monstro) e `2 LDs` sem Lúcifer. Contas de `2 LDs` **só entram se tiverem Lúcifer**.
-   - **Foco Principal (`focus_5_8`, `@everyone`):** `5 LDs <= R$ 550`, `6 LDs <= R$ 950`, `7 LDs <= R$ 1.300`, `8+ LDs <= R$ 1.800` (com re-alerta automático `♻️ Repost` após 20h ou novo vendedor).
-   - **Margem G2G/Eldorado calibrada** por servidor (`Global 1,0×`, `Europa 0,85×`, `Ásia 0,80×`), Tier S/Lúcifer, Swift 225+ e câmbio diário ao vivo — exibida nos cards do Discord e no `radar_sw.html` (com abas **🆕 Mais Recentes [Inéditas / Reposts]**, **🎯 Foco 5–8+ LDs** e **📊 Todas as Contas**).
+- **Servidor de produção:** **Samsung Galaxy Book4 (`750XGK`)**, Windows 11, 8 GB RAM, IP Wi-Fi **`192.168.15.49`**, na tomada com tampa fechada (suspender/hibernar = Nunca, fechar tampa = Nada a fazer, Proteção de Bateria 80% ativa).
+- **4 Tarefas no Agendador do Windows (todas ativas no notebook):**
+  1. **`RadarSW_WhatsApp`** (`AtLogOn`, contínuo): `pythonw.exe sw_wpp_live.py --poll-seconds 35 --full-sweep-minutes 15 --recycle-hours 6`
+  2. **`RadarSW_Facebook`** (a cada **20 min** em `:10`, `:30`, `:50`): `wscript.exe rodar_radar_oculto.vbs fb`
+  3. **`RadarSW_Watchdog`** (a cada **2h** em `:05`): `wscript.exe rodar_radar_oculto.vbs watchdog`
+  4. **`RadarSW_Web`** (`AtLogOn`, contínuo): `pythonw.exe sw_web.py --host 0.0.0.0 --port 8080`
+- **Acesso pelo PC principal (na rede Wi-Fi):**
+  - Painel: `http://192.168.15.49:8080/radar_sw.html`
+  - Excel: `http://192.168.15.49:8080/excel`
+  - Status JSON: `http://192.168.15.49:8080/status`
+- **Papel de cada máquina:**
+  - **Notebook:** roda 100% da coleta 24/7, alertas Discord e painel web (não rodar coleta agendada no PC principal para evitar duplicidade).
+  - **PC principal:** usado para desenvolvimento rápido, melhorias de código/parser/UI e consulta. Fluxo: `git pull` no PC → editar e testar → `git push` → `git pull` no notebook (reiniciando `RadarSW_WhatsApp` e `RadarSW_Web` se houver alteração neles).
+- **Preferência do usuário & postura esperada do LLM:** respostas diretas em PT-BR, **autonomia máxima** para diagnosticar problemas, opinar criticamente com base em ROI real de revenda (foco em 5–8+ LDs) e decidir a melhor solução técnica (avisando antes de aplicar mudanças estruturais).
+- **Segredos e dados fora do Git:** `.env`, `dados/` (SQLite, backups, logs, perfis Chrome, dumps JSON), `radar_sw.html` e `sw_contas_fb.xlsx` permanecem no `.gitignore`.

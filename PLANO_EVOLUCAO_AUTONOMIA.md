@@ -1,0 +1,67 @@
+# Plano de Evolução & Autonomia Total — Radar de Contas SW
+
+Este roadmap orienta a evolução contínua do **Radar de Contas SW** com foco em **autonomia total 24/7 ("zero babá")** e **maior lucro real em contas de 5–8+ LDs**.
+
+---
+
+## Status Geral (Atualizado em 06/12/2026)
+
+| Pacote | Itens | Status |
+| :--- | :--- | :--- |
+| **Pacote 1 — Auto-Cura 24/7** | `sw_watchdog.py` (auto-cura WPP/FB/Web + limpeza de zumbis), Backup diário SQLite (`dados/backups/`, 7 dias), Câmbio diário automático (`open.er-api.com`) | ✅ **Concluído em produção** |
+| **Pacote 2 — Inteligência & Captura** | Links diretos clicáveis no Facebook (`100%` via `set=pcb/gm` + hover), Margem G2G calibrada (Servidor + Lúcifer/Tier S + Swift 225+), Multi-grupos BR + LATAM (`fb_groups.json`) + moedas ES/USD | ✅ **Concluído em produção** |
+| **Upgrade Extra — Latência & Multi-Contas** | **WhatsApp Modo Ao Vivo (`sw_wpp_live.py`, ~35s)**, **Divisor universal multi-contas em 3 camadas (`sw_parser.py`)**, fim do grude de rajadas no WPP, re-alerta `♻️ Repost` e toggle **Inéditas / Reposts** no HTML | ✅ **Concluído em produção** |
+| **Pacote 3 — Quarentena & ROI Real** | Alerta de "quase-perdidos" na Quarentena (`5+ LDs` / `Lúcifer`) + Aba **"Meu Estoque / ROI Real"** + calibração pelos preços reais de revenda | 🔜 **Próximo** |
+| **Pacote 4 — Escala, Mobilidade & Deploy** | Auto-sync/deploy (`Atualizar_Servidor.bat` ou pull automático no notebook), Tailscale (acesso 4G), grupos LATAM privados (`24k`), auditoria semanal da Quarentena e pisos G2G | 📋 **Planejado** |
+
+---
+
+## Arquitetura Alvo de Autonomia (2 Camadas)
+
+```mermaid
+flowchart LR
+    A["Camada 1: Python 24/7 (Custo Zero)"] --> B["WhatsApp Ao Vivo (~35s) + FB Multi-Grupos (20 min)"]
+    A --> C["Watchdog & Auto-Cura (a cada 2h)"]
+    A --> D["Câmbio Diário + Backup SQLite (7d)"]
+    A --> E["Alertas Discord + Painel HTML (:8080)"]
+    F["Camada 2: Auditoria Agêntica (Periódica)"] --> G["Lê logs + Quarentena"]
+    F --> H["Detecta mudança de DOM / novos padrões"]
+    F --> I["Corrige parser/coletores + testa + reporta"]
+```
+
+---
+
+## O que Já Foi Implementado (Base Sólida em Produção)
+
+- [x] **Watchdog & Auto-Cura (`sw_watchdog.py`, `RadarSW_Watchdog` a cada 2h):** monitora `wpp_live_heartbeat`, `RadarSW_Web`, atraso >2,5h ou anomalia silenciosa no Facebook (`<=1` post por 3 ciclos), limpa locks órfãos/Chromes zumbis e só alerta no Discord se a auto-cura falhar.
+- [x] **Câmbio Automático Diário:** atualiza `USD`, `EUR`, `MXN`, `COP`, `CLP`, `ARS`, `PEN` 1×/dia em `radar_meta`.
+- [x] **Backup Diário Seguro:** `sqlite3.backup()` em `dados/backups/sw_mercado_YYYY-MM-DD.db` (rotação de 7 dias).
+- [x] **Links Diretos 100% no Facebook:** captura imediata de `/groups/<id>/posts/<post_id>` via `set=pcb/gm` + fallback `hover()`, acelerando o incremental (`known_posts`) e liberando botão **Abrir** em 1 clique.
+- [x] **Margem G2G Calibrada:** ajusta piso por servidor (`Global 1,0×`, `Europa 0,85×`, `Ásia 0,80×`), bônus Lúcifer/Tier S/Swift 225+ e selo visual (`🔥 Margem Alta` / `💰 Boa Margem` / `⚖️ Margem Apertada`).
+- [x] **WhatsApp Modo Ao Vivo (`sw_wpp_live.py`):** 1 aba off-screen aberta 24/7 checando a barra lateral a cada 35s + reciclagem de Chrome a cada 6h.
+- [x] **Divisor Universal Multi-Contas (3 camadas):** marcadores explícitos (inclusive `1️⃣..9️⃣`), máquina de estados por âncoras repetidas e sinalização `multi_conta_nao_dividida` na Quarentena.
+- [x] **Reposts & Aba Recentes:** re-alerta automático (`♻️ Repost`) para contas quentes após 20h ou novo vendedor + toggle **Inéditas vs. Últimas Postadas / Reposts** no `radar_sw.html`.
+
+---
+
+## Próximos Passos Recomendados (Para Desenvolver no PC Principal)
+
+### Pacote 3 — Zero Desperdício & Controle Real de Lucro
+1. **Auditoria do grupo `MERCADO SWBR` + Quarentena inteligente:**
+   - Investigar ao vivo por que o grupo `MERCADO SWBR` frequentemente retorna `0 blocos` (confirmar se está parado ou se há mensagens encaminhadas/mídia ignoradas pelo filtro de data).
+   - Destacar/notificar itens da **Quarentena** que mencionem **`5+ LDs`**, **`Lúcifer`** ou **`multi_conta_nao_dividida`** para nunca deixar uma joia morrer escondida no rodapé.
+2. **Aba "Meu Estoque / ROI Real" (no `radar_sw.html` + `sw_web.py`):**
+   - Permitir marcar contas como **`comprada`** (preço pago em R\$) e **`vendida`** (valor líquido recebido em USD/R\$).
+   - Calcular lucro líquido mensal, tempo médio de giro e **calibrar automaticamente `G2G_FLOOR_USD`** com base nas vendas reais do usuário.
+3. **Filtro rápido de vendedores favoritos / revendedores (ex.: SOARA):**
+   - Tag ou filtro dedicado para acompanhar revendedores recorrentes com alto volume de contas boas (`+55 75 8296-1323`, etc.) e comparar rapidamente o histórico de preços do mesmo vendedor.
+
+### Pacote 4 — Escala, Mobilidade & Deploy Sem Atrito
+4. **Atalho de Deploy no Notebook (`Atualizar_Servidor.bat`):**
+   - Script 1 clique (ou checagem opcional no Watchdog) que faz `git pull`, reinicia `RadarSW_WhatsApp` e `RadarSW_Web`, e re-exporta `radar_sw.html` — tornando o fluxo **editar no PC → rodar no notebook** instantâneo.
+5. **Ativar Grupos LATAM Privados (`fb_groups.json`):**
+   - Assim que entrar no grupo privado de **24k membros** (`333070113553851`), trocar `"enabled": true` em `fb_groups.json` (e avaliar ligar México/Colômbia).
+6. **Acesso Externo no 4G (Tailscale):**
+   - Instalar **Tailscale** (gratuito) no notebook, PC principal e celular para abrir `http://<ip-tailscale>:8080/radar_sw.html` de qualquer lugar fora de casa sem expor portas na internet.
+7. **Recalibração Semanal dos Pisos G2G/Eldorado + Auditoria Agêntica (`/automation`):**
+   - Rotina periódica (diária/semanal) que lê `radar_wpp.log`, `radar_fb.log` e `quarentena`, identifica novos padrões de texto dos vendedores (novos collabs/abreviações), propõe/aplica melhorias com testes automatizados e manda um resumo executivo no Discord.
