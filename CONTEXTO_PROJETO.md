@@ -11,15 +11,20 @@ Este arquivo concentra todas as decisões, regras de negócio, arquitetura atual
 O usuário compra contas de **Summoners War** subprecificadas no **Brasil e América Latina (LATAM)** para revender no mercado internacional (**G2G, Eldorado, PlayerAuctions**) com margem em dólar.
 
 ### Referência de Pisos Internacionais (Global, G2G / Eldorado — `sw_db.G2G_FLOOR_USD`)
+- **2 LDs Lúcifer:** **US\$ 45 – US\$ 75** (`2 LDs` sem Lúcifer não calcula ROI)
+- **3 LDs Global:** **US\$ 30 – US\$ 52**
 - **4 LDs Global:** **US\$ 41 – US\$ 68**
 - **5 LDs Global:** **US\$ 75 – US\$ 127**
 - **6 LDs Global:** **US\$ 185 – US\$ 259**
 - **7 LDs Global:** **US\$ 260 – US\$ 360**
-- **8+ LDs Global:** **US\$ 350 – US\$ 500+**
-- **Calibração automática de revenda (`sw_db.estimate_resale_margin`):**
+- **8 LDs Global:** **US\$ 350 – US\$ 500** (`9+ LDs`: incremento progressivo de +US\$ 38/+US\$ 55 por LD extra)
+- **Calibração realista de lucro & ROI (`sw_db.estimate_resale_margin`):**
   - Fator por servidor: `Global = 1,00×` • `Europa = 0,85×` • `Ásia = 0,80×` • `N/I = 0,90×`.
-  - Bônus conservador (teto `+35%`): `+15%` Lúcifer • `+8%` por Tier S/S+ (até `+16%`) • `+10%` Swift `225+`.
-  - Líquido estimado após taxas G2G/Eldorado (`0,88×`) convertido pelo **câmbio diário ao vivo** (`radar_meta["fx_rates_json"]`).
+  - Bônus (teto `+40%`): Lúcifer (`+20%` em 3+ LDs / `+10%` em 2 LDs) • `+8%` por Tier S/S+ (até `+16%`) • Swift (`+10%` se `225+`, `+5%` se `215..224`).
+  - Posicionamento realista por **`estagio`**: `Starter` (`10%` da faixa), `Mid` (`40%`), `Endgame` (`72%`).
+  - **Custos reais descontados:** `G2G_NET_FACTOR = 0,8536` (`0,88×` taxa G2G/Eldorado × `0,97×` spread saque USD→BRL) + **taxa estimada de middleman na compra** (`R$ 25–80` conforme faixa quando `mid_incluso = 0`), usando o **câmbio diário ao vivo** (`radar_meta["fx_rates_json"]`).
+  - **Trava anti-ruído:** `4+ LDs` com `R$/LD < R$ 25` recebem `price_suspect = True` (`⚠️ Conferir preço`) e ficam fora do ranking de ROI.
+  - **Painel HTML (`sw_html.py`):** aba dedicada **`💰 Melhor ROI`**, ordenações **`🏆 Melhor ROI + Lucro`**, **`🔥 Maior ROI (%)`**, **`💰 Maior Lucro Est. (R$)`** e filtros **`🔥 ROI ≥ 40%`**, **`💰 Lucro ≥ R$ 250`**, **`📈 ROI Positivo`**.
 
 ### Regras de Elegibilidade & Alerta (`sw_db.is_eligible_account` + `sw_db.evaluate_alert`)
 - **Filtro rígido de entrada (não catalogam nem notificam):**

@@ -531,14 +531,19 @@ DEFAULT_FX_TO_BRL = {
     "PEN": 1.50,
 }
 USD_TO_BRL = DEFAULT_FX_TO_BRL["USD"]
-G2G_NET_FACTOR = 0.88  # líquido aproximado após taxas G2G / Eldorado (~12%)
+G2G_PLATFORM_FACTOR = 0.88  # ~12% taxa média G2G / Eldorado
+FX_WITHDRAW_SPREAD = 0.97   # ~3% spread/saque USD -> BRL
+G2G_NET_FACTOR = round(G2G_PLATFORM_FACTOR * FX_WITHDRAW_SPREAD, 4)  # 0.8536 líquido efetivo
 G2G_FLOOR_USD = {
+    3: (30, 52),
     4: (41, 68),
     5: (75, 127),
     6: (185, 259),
     7: (260, 360),
-    8: (350, 500),  # 8+ LDs
+    8: (350, 500),  # base 8 LDs (9+ soma incremento progressivo)
 }
+G2G_LUCIFER_DUO_USD = (45, 75)
+STAGE_USD_WEIGHT = {"starter": 0.10, "mid": 0.40, "endgame": 0.72}
 SERVER_RESALE_FACTOR = {
     "global": 1.00,
     "europa": 0.85,
@@ -600,27 +605,56 @@ def refresh_fx_rates(conn: sqlite3.Connection, force: bool = False, max_age_hour
     return rates
 
 
-def g2g_floor_for_lds(qtd_lds: int | None) -> tuple[int, int] | None:
-    if qtd_lds is None or qtd_lds < 4:
+def estimate_mid_fee_brl(price_brl: float, mid_incluso: bool) -> int:
+    """Estima taxa de middleman na compra em BRL quando o anúncio não inclui mid."""
+    if mid_incluso or price_brl <= 0:
+        return 0
+    if price_brl <= 400:
+        return 25
+    if price_brl <= 1000:
+        return 40
+    if price_brl <= 2000:
+        return 60
+    return 80
+
+
+def g2g_floor_for_lds(qtd_lds: int | None, has_lucifer: bool = False) -> tuple[int, int] | None:
+    if qtd_lds is None:
         return None
-    return G2G_FLOOR_USD.get(min(int(qtd_lds), 8))
+    q = int(qtd_lds)
+    if q == 2:
+        return G2G_LUCIFER_DUO_USD if has_lucifer else None
+    if q < 2:
+        return None
+    if q <= 8:
+        return G2G_FLOOR_USD.get(q)
+    extra = min(q - 8, 8)
+    return (350 + extra * 38, 500 + extra * 55)
 
 
 def estimate_resale_margin(row: dict, fx_rates: dict[str, float] | None = None) -> dict | None:
-    """Estima piso de revenda G2G/Eldorado ajustado por servidor, Tier S/Lúcifer e Swift 225+."""
+    """Estima piso/realista/teto G2G descontando taxa da plataforma, spread de saque, mid e estágio."""
     qtd = to_int(row.get("qtd_lds"))
-    pair = g2g_floor_for_lds(qtd)
-    if not pair:
+    luci = bool(row.get("tem_lucifer"))
+    pair = g2g_floor_for_lds(qtd, has_lucifer=luci)
+    if not pair or qtd is None:
         return None
     usd_brl = float((fx_rates or DEFAULT_FX_TO_BRL).get("USD", USD_TO_BRL))
     ns = norm_server(row.get("servidor") or "")
     srv_factor = SERVER_RESALE_FACTOR.get(ns, 0.90)
     srv_lbl = "Global" if ns == "global" else "Europa" if ns == "europa" else "Ásia" if ns == "asia" else "N/I"
 
+    estagio_raw = (
+        row.get("estagio")
+        or infer_stage(str(row.get("lds_texto") or ""), str(row.get("pvp_extras") or ""), to_int(row.get("swift_max")))
+    ).strip()
+    estagio_key = estagio_raw.lower() if estagio_raw.lower() in STAGE_USD_WEIGHT else "mid"
+    estagio_lbl = "Starter" if estagio_key == "starter" else "Endgame" if estagio_key == "endgame" else "Mid"
+
     bonus = 1.0
     bonus_tags = []
-    if bool(row.get("tem_lucifer")):
-        bonus += 0.15
+    if luci:
+        bonus += 0.10 if qtd == 2 else 0.20
         bonus_tags.append("Lúcifer")
     q_s = to_int(row.get("qtd_tier_s")) or 0
     if q_s >= 1:
@@ -630,59 +664,105 @@ def estimate_resale_margin(row: dict, fx_rates: dict[str, float] | None = None) 
     if sw is not None and sw >= 225:
         bonus += 0.10
         bonus_tags.append(f"Swift {sw}")
-    bonus = min(bonus, 1.35)
+    elif sw is not None and sw >= 215:
+        bonus += 0.05
+        bonus_tags.append(f"Swift {sw}")
+    bonus = min(bonus, 1.40)
 
     floor_usd = round(pair[0] * srv_factor * bonus)
     ceil_usd = round(pair[1] * srv_factor * bonus)
+    realistic_usd = round(floor_usd + (ceil_usd - floor_usd) * STAGE_USD_WEIGHT[estagio_key])
     net_min = round(floor_usd * G2G_NET_FACTOR * usd_brl)
+    net_mid = round(realistic_usd * G2G_NET_FACTOR * usd_brl)
     net_max = round(ceil_usd * G2G_NET_FACTOR * usd_brl)
     p_now = to_num(row.get("preco_brl"))
     fmt_r = lambda v: f"R$ {int(round(v)):,}".replace(",", ".")
     adj_note = f"{srv_lbl}" + (f" + {', '.join(bonus_tags)}" if bonus_tags else "")
 
     if p_now is not None and p_now > 0:
-        profit_min = round(net_min - p_now)
-        profit_max = round(net_max - p_now)
-        roi_min = round((profit_min / p_now) * 100)
-        if profit_min >= 250 or roi_min >= 45:
-            score = "🔥 Margem Alta"
-            short = f"🔥 +{fmt_r(profit_min)} (+{roi_min}%)"
-        elif profit_min >= 80:
-            score = "💰 Boa Margem"
-            short = f"💰 +{fmt_r(profit_min)} (+{roi_min}%)"
-        elif profit_max >= 120:
-            score = "⚖️ Margem Apertada"
-            short = f"⚖️ Até +{fmt_r(profit_max)}"
+        mid_fee = estimate_mid_fee_brl(p_now, bool(row.get("mid_incluso")))
+        cost_total = round(p_now + mid_fee)
+        profit_min = round(net_min - cost_total)
+        profit_mid = round(net_mid - cost_total)
+        profit_max = round(net_max - cost_total)
+        roi_min = round((profit_min / cost_total) * 100)
+        roi_mid = round((profit_mid / cost_total) * 100)
+        price_suspect = bool(qtd >= 4 and (p_now / qtd) < 25)
+
+        if price_suspect:
+            score = "⚠️ Conferir preço"
+            short = "⚠️ Conferir preço"
+            roi_rank_score = None
         else:
-            score = "Sem margem"
-            short = f"G2G ~US$ {floor_usd}–{ceil_usd}"
+            roi_rank_score = (
+                round(profit_mid * (1.0 + min(max(roi_mid, 0), 200) / 100.0), 1)
+                if profit_mid > 0
+                else float(profit_mid)
+            )
+            if profit_min >= 250 or (profit_mid >= 300 and roi_mid >= 45):
+                score = "🔥 Margem Alta"
+                short = f"🔥 +{fmt_r(profit_mid)} (+{roi_mid}%)"
+            elif profit_mid >= 120 and roi_mid >= 20:
+                score = "💰 Boa Margem"
+                short = f"💰 +{fmt_r(profit_mid)} (+{roi_mid}%)"
+            elif profit_max >= 120:
+                score = "⚖️ Margem Apertada"
+                short = f"⚖️ Até +{fmt_r(profit_max)}"
+            else:
+                score = "Sem margem"
+                short = f"G2G ~US$ {floor_usd}–{ceil_usd}"
+
+        mid_note = "mid incluso" if mid_fee == 0 else f"+ {fmt_r(mid_fee)} mid"
         discord_txt = (
-            f"{score} ({adj_note}) • Piso **US$ {floor_usd}–{ceil_usd}** (~{fmt_r(net_min)}–{fmt_r(net_max)} líq. @ US$ {usd_brl:.2f})\n"
-            f"Lucro est.: **{('+' if profit_min >= 0 else '')}{fmt_r(profit_min)}** ({('+' if roi_min >= 0 else '')}{roi_min}% ROI conservador)"
+            f"{score} ({adj_note}, {estagio_lbl}) • Realista **US$ {realistic_usd}** "
+            f"(faixa US$ {floor_usd}–{ceil_usd} | ~{fmt_r(net_mid)} líq. @ US$ {usd_brl:.2f})\n"
+            f"Custo est.: {fmt_r(cost_total)} ({mid_note}) • Lucro est.: **{('+' if profit_mid >= 0 else '')}{fmt_r(profit_mid)}** "
+            f"(**{('+' if roi_mid >= 0 else '')}{roi_mid}% ROI** | Piso: {('+' if profit_min >= 0 else '')}{fmt_r(profit_min)})"
         )
         return {
             "floor_usd": floor_usd,
+            "realistic_usd": realistic_usd,
             "ceil_usd": ceil_usd,
             "net_brl_min": net_min,
+            "net_brl_mid": net_mid,
             "net_brl_max": net_max,
+            "mid_fee_brl": mid_fee,
+            "cost_total_brl": cost_total,
+            "estagio": estagio_lbl,
             "profit_min": profit_min,
+            "profit_mid": profit_mid,
             "profit_max": profit_max,
             "roi_min": roi_min,
+            "roi_mid": roi_mid,
+            "roi_rank_score": roi_rank_score,
+            "price_suspect": price_suspect,
             "score": score,
             "short": short,
             "discord_txt": discord_txt,
         }
     return {
         "floor_usd": floor_usd,
+        "realistic_usd": realistic_usd,
         "ceil_usd": ceil_usd,
         "net_brl_min": net_min,
+        "net_brl_mid": net_mid,
         "net_brl_max": net_max,
+        "mid_fee_brl": None,
+        "cost_total_brl": None,
+        "estagio": estagio_lbl,
         "profit_min": None,
+        "profit_mid": None,
         "profit_max": None,
         "roi_min": None,
+        "roi_mid": None,
+        "roi_rank_score": None,
+        "price_suspect": False,
         "score": "A combinar",
         "short": f"G2G ~US$ {floor_usd}–{ceil_usd}",
-        "discord_txt": f"Ref. ({adj_note}): **US$ {floor_usd}–{ceil_usd}** (~{fmt_r(net_min)}–{fmt_r(net_max)} líq. @ US$ {usd_brl:.2f})",
+        "discord_txt": (
+            f"Ref. ({adj_note}, {estagio_lbl}): **US$ {realistic_usd}** realista "
+            f"(faixa US$ {floor_usd}–{ceil_usd} | ~{fmt_r(net_mid)} líq. @ US$ {usd_brl:.2f})"
+        ),
     }
 
 

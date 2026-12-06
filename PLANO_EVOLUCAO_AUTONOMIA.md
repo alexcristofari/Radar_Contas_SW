@@ -11,6 +11,7 @@ Este roadmap orienta a evolução contínua do **Radar de Contas SW** com foco e
 | **Pacote 1 — Auto-Cura 24/7** | `sw_watchdog.py` (auto-cura WPP/FB/Web + limpeza de zumbis), Backup diário SQLite (`dados/backups/`, 7 dias), Câmbio diário automático (`open.er-api.com`) | ✅ **Concluído em produção** |
 | **Pacote 2 — Inteligência & Captura** | Links diretos clicáveis no Facebook (`100%` via `set=pcb/gm` + hover), Margem G2G calibrada (Servidor + Lúcifer/Tier S + Swift 225+), Multi-grupos BR + LATAM (`fb_groups.json`) + moedas ES/USD | ✅ **Concluído em produção** |
 | **Upgrade Extra — Latência & Multi-Contas** | **WhatsApp Modo Ao Vivo (`sw_wpp_live.py`, ~35s)**, **Divisor universal multi-contas em 3 camadas (`sw_parser.py`)**, fim do grude de rajadas no WPP, re-alerta `♻️ Repost` e toggle **Inéditas / Reposts** no HTML | ✅ **Concluído em produção** |
+| **Pacote 2.5 — Motor de ROI & Filtros HTML** | Calibração com **mid na compra + spread saque (`0,8536×`) + estágio**, faixas `2 LD Lúcifer / 3 LD / 9+ LD`, trava anti-ruído e aba/filtros **💰 Melhor ROI** no `radar_sw.html` | ✅ **Concluído (pronto p/ deploy no note)** |
 | **Pacote 3 — Quarentena & ROI Real** | Alerta de "quase-perdidos" na Quarentena (`5+ LDs` / `Lúcifer`) + Aba **"Meu Estoque / ROI Real"** + calibração pelos preços reais de revenda | 🔜 **Próximo** |
 | **Pacote 4 — Escala, Mobilidade & Deploy** | Auto-sync/deploy (`Atualizar_Servidor.bat` ou pull automático no notebook), Tailscale (acesso 4G), grupos LATAM privados (`24k`), auditoria semanal da Quarentena e pisos G2G | 📋 **Planejado** |
 
@@ -41,6 +42,7 @@ flowchart LR
 - [x] **WhatsApp Modo Ao Vivo (`sw_wpp_live.py`):** 1 aba off-screen aberta 24/7 checando a barra lateral a cada 35s + reciclagem de Chrome a cada 6h.
 - [x] **Divisor Universal Multi-Contas (3 camadas):** marcadores explícitos (inclusive `1️⃣..9️⃣`), máquina de estados por âncoras repetidas e sinalização `multi_conta_nao_dividida` na Quarentena.
 - [x] **Reposts & Aba Recentes:** re-alerta automático (`♻️ Repost`) para contas quentes após 20h ou novo vendedor + toggle **Inéditas vs. Últimas Postadas / Reposts** no `radar_sw.html`.
+- [x] **Motor de ROI Realista & Aba `💰 Melhor ROI` (`sw_db.py` + `sw_html.py`):** estima lucro líquido descontando taxa G2G + spread de saque (`0,8536×`) e taxa estimada de mid quando não incluso, ajusta por estágio (`Starter/Mid/Endgame`), cobre `2 LD Lúcifer`, `3 LD` e `9+ LDs`, aplica trava anti-ruído (`< R$ 25/LD`) e entrega aba dedicada + ordenações/filtros de ROI no `radar_sw.html`.
 
 ---
 

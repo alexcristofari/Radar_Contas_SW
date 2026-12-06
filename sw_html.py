@@ -235,6 +235,7 @@ HTML_TEMPLATE = """<!doctype html>
   <section>
     <div class="view-tabs" id="view-tabs">
       <button class="view-tab active" data-view="recent" type="button">🆕 Mais Recentes (<span id="tab-recent-cnt">0</span>)</button>
+      <button class="view-tab" data-view="roi" type="button">💰 Melhor ROI (<span id="tab-roi-cnt">0</span>)</button>
       <button class="view-tab" data-view="focus" type="button">🎯 Foco 5–8+ LDs (<span id="tab-focus-cnt">0</span>)</button>
       <button class="view-tab" data-view="all" type="button">📊 Todas as Contas (<span id="tab-all-cnt">0</span>)</button>
     </div>
@@ -256,6 +257,9 @@ HTML_TEMPLATE = """<!doctype html>
       <input id="q" type="search" placeholder="Buscar LD (Lucifer, Nephthys...), vendedor, grupo ou PvP...">
       <select id="sort">
         <option value="recent">Ordenar: Mais Recentes (Adicionadas)</option>
+        <option value="roi_combo">Ordenar: 🏆 Melhor ROI + Lucro</option>
+        <option value="roi_desc">Ordenar: 🔥 Maior ROI (%)</option>
+        <option value="profit_desc">Ordenar: 💰 Maior Lucro Est. (R$)</option>
         <option value="pct">Ordenar: Melhor % vs. Mediana</option>
         <option value="prio">Ordenar: Prioridade (Jackpot / Foco 5–8+)</option>
         <option value="price_asc">Ordenar: Menor Preço (R$)</option>
@@ -289,6 +293,9 @@ HTML_TEMPLATE = """<!doctype html>
     </div>
     <div class="toggles" id="toggles">
       <button class="pill" data-k="focus58" type="button">🎯 Foco 5–8+ LDs</button>
+      <button class="pill" data-k="roi40" type="button">🔥 ROI &ge; 40%</button>
+      <button class="pill" data-k="profit250" type="button">💰 Lucro &ge; R$ 250</button>
+      <button class="pill" data-k="roipos" type="button">📈 ROI Positivo</button>
       <button class="pill" data-k="urgent" type="button">Só Alvos / Jackpot</button>
       <button class="pill" data-k="lucifer" type="button">Com Lúcifer</button>
       <button class="pill" data-k="below" type="button">Abaixo da Mediana</button>
@@ -360,7 +367,8 @@ const state = {
   view: "recent", recentMode: "added", recentWindow: "all",
   srvTab: "Global", ldCollapsed: false, qCollapsed: true,
   q: "", sort: "recent", srv: "", lds: "", orig: "",
-  focus58: false, urgent: false, lucifer: false, below: false, p1000: false, p1500: false, no_foreign: false
+  focus58: false, roi40: false, profit250: false, roipos: false,
+  urgent: false, lucifer: false, below: false, p1000: false, p1500: false, no_foreign: false
 };
 
 function renderHeader() {
@@ -370,10 +378,12 @@ function renderHeader() {
   document.getElementById("kpis").innerHTML = [
     `<div class="kpi"><strong>${k.total}</strong> contas ativas</div>`,
     `<div class="kpi"><strong style="color:var(--green)">${k.added_24h}</strong> novas (24h)</div>`,
+    `<div class="kpi"><strong style="color:var(--gold)">${k.roi_hot}</strong> ROI &ge; 40%</div>`,
     `<div class="kpi"><strong style="color:var(--mb-100)">${k.focus_5_8}</strong> foco 5–8+ LDs</div>`,
     `<div class="kpi"><strong style="color:var(--gold)">${k.urgent}</strong> alvos / jackpots</div>`
   ].join("");
   document.getElementById("tab-recent-cnt").textContent = String(k.added_24h);
+  document.getElementById("tab-roi-cnt").textContent = String(k.roi_pos ?? 0);
   document.getElementById("tab-focus-cnt").textContent = String(k.focus_5_8);
   document.getElementById("tab-all-cnt").textContent = String(k.total);
 }
@@ -436,12 +446,16 @@ function setView(v, autoRender = true) {
     state.sort = "recent";
     document.getElementById("sort").value = "recent";
     document.getElementById("view-heading").textContent = "Contas Mais Recentes Adicionadas";
+  } else if (v === "roi") {
+    state.sort = "roi_combo";
+    document.getElementById("sort").value = "roi_combo";
+    document.getElementById("view-heading").textContent = "Melhores Oportunidades de ROI Estimado (Líquido pós G2G + Mid + Spread)";
   } else if (v === "focus") {
     state.sort = "prio";
     document.getElementById("sort").value = "prio";
     document.getElementById("view-heading").textContent = "Foco Principal: 5, 6, 7, 8+ LDs";
   } else {
-    if (state.sort === "recent") {
+    if (state.sort === "recent" || state.sort === "roi_combo") {
       state.sort = "pct";
       document.getElementById("sort").value = "pct";
     }
@@ -462,7 +476,10 @@ function renderVsCell(a) {
     top = `<div class="muted">${esc(a.vs_mercado || "—")}</div>`;
   }
   if (a.g2g_short) {
-    const gCls = (a.g2g_profit_min != null && a.g2g_profit_min >= 80) ? "color:var(--gold);font-weight:700" : "color:var(--muted)";
+    let gCls = "color:var(--muted)";
+    if (a.g2g_suspect) gCls = "color:var(--rose);font-weight:700";
+    else if (a.g2g_profit_min != null && (a.g2g_profit_min >= 250 || (a.g2g_profit_mid >= 300 && a.g2g_roi_mid >= 45))) gCls = "color:var(--green);font-weight:700";
+    else if (a.g2g_profit_mid != null && a.g2g_profit_mid >= 120 && (a.g2g_roi_mid ?? 0) >= 20) gCls = "color:var(--gold);font-weight:700";
     top += `<div style="font-size:10.5px;white-space:nowrap;${gCls}" title="${esc(a.g2g_tip || "")}">${esc(a.g2g_short)}</div>`;
   }
   return top;
@@ -472,6 +489,7 @@ function renderAccounts() {
   const q = state.q.trim().toLowerCase();
   let list = DATA.accounts.filter(a => {
     if (state.view === "focus" && (a.qtd_lds ?? -1) < 5) return false;
+    if (state.view === "roi" && (a.foreign || a.g2g_suspect || a.g2g_profit_mid == null || a.g2g_profit_mid <= 0)) return false;
     if (state.view === "recent" && state.recentWindow !== "all") {
       const lim = Number(state.recentWindow);
       const hrs = state.recentMode === "seen" ? a.last_seen_hours_ago : a.added_hours_ago;
@@ -485,6 +503,9 @@ function renderAccounts() {
       else if (a.qtd_lds !== Number(state.lds)) return false;
     }
     if (state.focus58 && (a.qtd_lds ?? -1) < 5) return false;
+    if (state.roi40 && (a.foreign || a.g2g_suspect || a.g2g_roi_mid == null || a.g2g_roi_mid < 40 || a.g2g_profit_mid == null || a.g2g_profit_mid < 120)) return false;
+    if (state.profit250 && (a.foreign || a.g2g_suspect || a.g2g_profit_mid == null || a.g2g_profit_mid < 250)) return false;
+    if (state.roipos && (a.foreign || a.g2g_suspect || a.g2g_profit_mid == null || a.g2g_profit_mid <= 0)) return false;
     if (state.urgent && !a.urgent) return false;
     if (state.lucifer && !a.tem_lucifer) return false;
     if (state.below && (a.pct_vs_p50 == null || a.pct_vs_p50 >= 0)) return false;
@@ -499,12 +520,28 @@ function renderAccounts() {
   });
 
   const numOrInf = (v, desc = false) => v == null ? (desc ? -1e12 : 1e12) : v;
+  const isRoiValid = a => !a.foreign && !a.g2g_suspect;
   list.sort((a, b) => {
     if (state.sort === "recent") {
       if (state.view === "recent" && state.recentMode === "seen") {
         return (b.last_seen_ts - a.last_seen_ts) || (b.id - a.id);
       }
       return (b.added_ts - a.added_ts) || (b.id - a.id);
+    }
+    if (state.sort === "roi_combo") {
+      const va = isRoiValid(a) && a.g2g_roi_rank_score != null, vb = isRoiValid(b) && b.g2g_roi_rank_score != null;
+      if (va !== vb) return va ? -1 : 1;
+      return numOrInf(b.g2g_roi_rank_score, true) - numOrInf(a.g2g_roi_rank_score, true) || numOrInf(b.g2g_profit_mid, true) - numOrInf(a.g2g_profit_mid, true);
+    }
+    if (state.sort === "roi_desc") {
+      const va = isRoiValid(a) && a.g2g_roi_mid != null, vb = isRoiValid(b) && b.g2g_roi_mid != null;
+      if (va !== vb) return va ? -1 : 1;
+      return numOrInf(b.g2g_roi_mid, true) - numOrInf(a.g2g_roi_mid, true) || numOrInf(b.g2g_profit_mid, true) - numOrInf(a.g2g_profit_mid, true);
+    }
+    if (state.sort === "profit_desc") {
+      const va = isRoiValid(a) && a.g2g_profit_mid != null, vb = isRoiValid(b) && b.g2g_profit_mid != null;
+      if (va !== vb) return va ? -1 : 1;
+      return numOrInf(b.g2g_profit_mid, true) - numOrInf(a.g2g_profit_mid, true) || numOrInf(b.g2g_roi_mid, true) - numOrInf(a.g2g_roi_mid, true);
     }
     if (state.sort === "pct") return numOrInf(a.pct_vs_p50) - numOrInf(b.pct_vs_p50) || a.rank - b.rank || numOrInf(a.preco_brl) - numOrInf(b.preco_brl);
     if (state.sort === "prio") return a.rank - b.rank || numOrInf(a.pct_vs_p50) - numOrInf(b.pct_vs_p50) || numOrInf(a.preco_brl) - numOrInf(b.preco_brl);
@@ -576,7 +613,11 @@ document.querySelectorAll("#toggles .pill").forEach(b => b.onclick = () => {
   renderAccounts();
 });
 document.getElementById("btn-reset").onclick = () => {
-  Object.assign(state, { recentWindow: "all", q: "", srv: "", lds: "", orig: "", focus58: false, urgent: false, lucifer: false, below: false, p1000: false, p1500: false, no_foreign: false });
+  Object.assign(state, {
+    recentWindow: "all", q: "", srv: "", lds: "", orig: "",
+    focus58: false, roi40: false, profit250: false, roipos: false,
+    urgent: false, lucifer: false, below: false, p1000: false, p1500: false, no_foreign: false
+  });
   document.getElementById("q").value = "";
   document.getElementById("f-srv").value = "";
   document.getElementById("f-lds").value = "";
@@ -638,7 +679,7 @@ def build_dashboard_payload(conn) -> dict:
 
     now_dt = datetime.now()
     accounts = []
-    urgent_cnt = bargain_cnt = brl_cnt = focus_cnt = added_24h_cnt = 0
+    urgent_cnt = bargain_cnt = brl_cnt = focus_cnt = added_24h_cnt = roi_hot_cnt = roi_pos_cnt = 0
     for row in rows:
         d = dict(row)
         aid = d["id"]
@@ -670,6 +711,13 @@ def build_dashboard_payload(conn) -> dict:
             added_24h_cnt += 1
 
         g2g = sw_db.estimate_resale_margin(d, fx_rates=fx_rates)
+        if g2g and not foreign and not g2g.get("price_suspect"):
+            p_mid = g2g.get("profit_mid")
+            r_mid = g2g.get("roi_mid")
+            if p_mid is not None and p_mid > 0:
+                roi_pos_cnt += 1
+                if r_mid is not None and r_mid >= 40 and p_mid >= 120:
+                    roi_hot_cnt += 1
         accounts.append({
             "id": aid,
             "srv_norm": _norm_srv_label(d.get("servidor") or ""),
@@ -686,8 +734,19 @@ def build_dashboard_payload(conn) -> dict:
             "vs_mercado": ev_info.get("vs_mercado") or "",
             "pct_vs_p50": ev_info.get("pct_vs_p50"),
             "p50_ref": ev_info.get("p50_ref"),
+            "estagio": (g2g.get("estagio") if g2g else d.get("estagio")) or "Mid",
             "g2g_short": g2g["short"] if g2g else "",
+            "g2g_score": g2g["score"] if g2g else "",
+            "g2g_usd_mid": g2g.get("realistic_usd") if g2g else None,
+            "g2g_cost_total": g2g.get("cost_total_brl") if g2g else None,
+            "g2g_mid_fee": g2g.get("mid_fee_brl") if g2g else None,
             "g2g_profit_min": g2g["profit_min"] if g2g else None,
+            "g2g_profit_mid": g2g.get("profit_mid") if g2g else None,
+            "g2g_profit_max": g2g.get("profit_max") if g2g else None,
+            "g2g_roi_min": g2g.get("roi_min") if g2g else None,
+            "g2g_roi_mid": g2g.get("roi_mid") if g2g else None,
+            "g2g_roi_rank_score": g2g.get("roi_rank_score") if g2g else None,
+            "g2g_suspect": bool(g2g.get("price_suspect")) if g2g else False,
             "g2g_tip": g2g["discord_txt"].replace("**", "").replace("\n", " • ") if g2g else "",
             "is_bargain": is_bargain,
             "alert_tier": alert["tier"],
@@ -720,6 +779,8 @@ def build_dashboard_payload(conn) -> dict:
             "bargains": bargain_cnt,
             "focus_5_8": focus_cnt,
             "added_24h": added_24h_cnt,
+            "roi_hot": roi_hot_cnt,
+            "roi_pos": roi_pos_cnt,
         },
         "ld_table": market["ld_table"],
         "accounts": accounts,
