@@ -223,6 +223,12 @@ def init_schema(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE anuncios ADD COLUMN discord_notificado INTEGER DEFAULT 0")
     if "discord_notificado_preco" not in cols:
         conn.execute("ALTER TABLE anuncios ADD COLUMN discord_notificado_preco REAL")
+    if "vendido_em" not in cols:
+        conn.execute("ALTER TABLE anuncios ADD COLUMN vendido_em TEXT DEFAULT ''")
+    if "vendido_motivo" not in cols:
+        conn.execute("ALTER TABLE anuncios ADD COLUMN vendido_motivo TEXT DEFAULT ''")
+    if "preco_vendido_brl" not in cols:
+        conn.execute("ALTER TABLE anuncios ADD COLUMN preco_vendido_brl REAL")
     conn.commit()
 
 
@@ -258,7 +264,7 @@ def extract_canonical_lds(lds_texto: str, patterns: list[tuple[re.Pattern, str]]
             found.add(canon)
             masked = pat.sub(" ", masked)
 
-    if not found and not re.search(r"nao\s+especificad|sem\s+nat|starters?|disponiveis", norm_text):
+    if not found and not re.search(r"nao\s+especificad|sem\s+nat|starters?|disponiveis|ver\s+(?:album|fotos)|8\s+lds\s*\(4\s+dark", norm_text):
         for chunk in re.split(r"[,+/\n;]|(?:\s+-\s+)", lds_texto or ""):
             c_norm = strip_accents(chunk).strip().lower()
             if not c_norm or len(c_norm) < 3 or NOISE_TOKEN_RE.match(c_norm):
@@ -414,8 +420,11 @@ def find_matching_account(
             elif preco_brl is None and r_price is None:
                 return row
 
-    # Fallback para posts sem LDs nomeados ou com 0-1 LD
-    candidates = conn.execute("SELECT * FROM anuncios WHERE lds_canonicos = ?", (canon_json,)).fetchall()
+    # Fallback para posts sem LDs nomeados (ex: "8 LDs (ver album)" vs "8 LDs (4 Dark + 4 Light)")
+    if not canon_lds and qtd_lds is not None and qtd_lds >= 4:
+        candidates = conn.execute("SELECT * FROM anuncios WHERE qtd_lds = ?", (qtd_lds,)).fetchall()
+    else:
+        candidates = conn.execute("SELECT * FROM anuncios WHERE lds_canonicos = ?", (canon_json,)).fetchall()
     for row in candidates:
         if album_url and row["album_url"] and row["album_url"] != album_url:
             continue
@@ -425,8 +434,9 @@ def find_matching_account(
             continue
         if (row["qtd_lds"] or 0) != (qtd_lds or 0):
             continue
+        max_tol = 0.20 if (not canon_lds and (qtd_lds or 0) >= 4) else 0.35
         if preco_brl is not None and row["preco_brl"] is not None:
-            if abs(preco_brl - row["preco_brl"]) / max(preco_brl, row["preco_brl"], 1) <= 0.35:
+            if abs(preco_brl - row["preco_brl"]) / max(preco_brl, row["preco_brl"], 1) <= max_tol:
                 return row
         elif (row["obs_preco"] or "").strip().lower() == obs_preco.strip().lower():
             return row
@@ -542,7 +552,7 @@ G2G_FLOOR_USD = {
     7: (260, 360),
     8: (350, 500),  # base 8 LDs (9+ soma incremento progressivo)
 }
-G2G_LUCIFER_DUO_USD = (45, 75)
+G2G_LUCIFER_DUO_USD = (55, 110)
 STAGE_USD_WEIGHT = {"starter": 0.10, "mid": 0.40, "endgame": 0.72}
 SERVER_RESALE_FACTOR = {
     "global": 1.00,
@@ -603,6 +613,56 @@ def refresh_fx_rates(conn: sqlite3.Connection, force: bool = False, max_age_hour
     except Exception:
         pass
     return rates
+
+
+def is_latam_or_foreign(row: dict) -> bool:
+    """Identifica contas vindas de grupos LATAM/gringos ou com moeda estrangeira."""
+    if row_is_foreign(row):
+        return True
+    orig = str(row.get("origens") or "").lower()
+    obs = str(row.get("obs_preco") or "").lower()
+    moeda = str(row.get("moeda") or "BRL").strip().upper()
+    return ("latam" in orig) or ("[latam" in obs) or (moeda not in ("", "BRL"))
+
+
+def is_price_suspect(qtd_lds: int | None, price_brl: float | None) -> bool:
+    """Detecta preços irrealmente baixos (ex.: velocidade de runa lida como R$)."""
+    if qtd_lds is None or price_brl is None or price_brl <= 0 or qtd_lds < 4:
+        return False
+    per_ld = price_brl / qtd_lds
+    if qtd_lds <= 5:
+        return per_ld < 35
+    if qtd_lds <= 7:
+        return per_ld < 55
+    return per_ld < 80
+
+
+def mark_account_sold(
+    conn: sqlite3.Connection, anuncio_id: int, motivo: str = "manual", preco_final: float | None = None
+) -> dict | None:
+    """Marca conta como vendida preservando o último preço como parâmetro de mercado."""
+    row = conn.execute("SELECT * FROM anuncios WHERE id = ?", (anuncio_id,)).fetchone()
+    if not row:
+        return None
+    now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    p_sold = preco_final if preco_final is not None else to_num(row["preco_brl"])
+    conn.execute(
+        "UPDATE anuncios SET status='vendido', vendido_em=?, vendido_motivo=?, preco_vendido_brl=?, discord_notificado=1 WHERE id=?",
+        (now_s, motivo, p_sold, anuncio_id),
+    )
+    conn.commit()
+    updated = conn.execute("SELECT * FROM anuncios WHERE id = ?", (anuncio_id,)).fetchone()
+    return dict(updated) if updated else None
+
+
+def reopen_account(conn: sqlite3.Connection, anuncio_id: int) -> bool:
+    """Reabre conta marcada como vendida para status ativo."""
+    cur = conn.execute(
+        "UPDATE anuncios SET status='ativo', vendido_em='', vendido_motivo='' WHERE id = ? AND status='vendido'",
+        (anuncio_id,),
+    )
+    conn.commit()
+    return cur.rowcount > 0
 
 
 def estimate_mid_fee_brl(price_brl: float, mid_incluso: bool) -> int:
@@ -687,7 +747,7 @@ def estimate_resale_margin(row: dict, fx_rates: dict[str, float] | None = None) 
         profit_max = round(net_max - cost_total)
         roi_min = round((profit_min / cost_total) * 100)
         roi_mid = round((profit_mid / cost_total) * 100)
-        price_suspect = bool(qtd >= 4 and (p_now / qtd) < 25)
+        price_suspect = is_price_suspect(qtd, p_now)
 
         if price_suspect:
             score = "⚠️ Conferir preço"
@@ -832,8 +892,9 @@ def archive_ineligible_accounts(conn: sqlite3.Connection) -> int:
 
 
 def evaluate_alert(row: dict, is_bargain: bool = False) -> dict:
-    """Classifica prioridade e alerta (@everyone ou silencioso) segundo o foco de compra (5-8+ LDs)."""
+    """Classifica prioridade e alerta (@everyone ou silencioso) com teto rígido de R$ 1.000 e qualidade dos LDs."""
     foreign = row_is_foreign(row)
+    latam_or_foreign = is_latam_or_foreign(row)
     p_now = to_num(row.get("preco_brl"))
     p_ini = to_num(row.get("preco_inicial_brl"))
     is_drop = (p_ini is not None and p_now is not None and p_now < p_ini)
@@ -854,66 +915,79 @@ def evaluate_alert(row: dict, is_bargain: bool = False) -> dict:
             "rank": 7 if luci else 8,
         }
 
+    if latam_or_foreign:
+        return {
+            "urgent": False,
+            "mention": "",
+            "tier": "latam",
+            "rank": 6,
+        }
+
     # Contas fora do filtro (<= 1 LD ou 2 LDs sem Lúcifer) nunca disparam alerta urgente
     if not is_eligible_account(qtd_lds, luci, canon_lds, str(row.get("lds_texto") or "")):
         return {"urgent": False, "mention": "", "tier": "normal", "rank": 6}
 
-    # Tier 0: Jackpot Lúcifer + 3+ LDs (até R$ 2.000 ou A combinar)
-    if luci and eff_lds >= 3 and (p_now is None or p_now <= 2000):
-        mention = "@everyone 👑🔥 JACKPOT LÚCIFER BAIXOU DE PREÇO!" if is_drop else "@everyone 👑🔥 JACKPOT: LÚCIFER + 3+ LDs!"
-        return {"urgent": True, "mention": mention, "tier": "jackpot", "rank": 1}
+    # Preços irreais (ex.: velocidade lida como preço) ficam silenciosos
+    if is_price_suspect(eff_lds, p_now):
+        return {"urgent": False, "mention": "", "tier": "suspect", "rank": 7}
 
-    # Tier 1 (FOCO PRINCIPAL): Contas de 5, 6, 7, 8+ LDs dentro do range de caça
-    if eff_lds >= 5:
-        cap = FOCUS_5_8_MAX_BRL.get(min(eff_lds, 8), 1800)
-        if p_now is not None and p_now <= cap:
-            ld_tag = f"{eff_lds} LDs"
-            mention = f"@everyone 🎯🔥 FOCO {ld_tag} BAIXOU DE PREÇO!" if is_drop else f"@everyone 🎯 FOCO {ld_tag} NO RANGE!"
-            return {"urgent": True, "mention": mention, "tier": "focus_5_8", "rank": 2}
-        if p_now is None and (eff_lds >= 6 or qtd_tier_s >= 1):
+    # Sem preço definido ou acima do orçamento rígido (R$ 1.000): cataloga silenciosamente
+    if p_now is None or p_now <= 0 or p_now > 1000:
+        if is_drop:
+            return {"urgent": False, "mention": "", "tier": "drop_silent", "rank": 5}
+        if swift_max is not None and swift_max >= 225:
+            return {"urgent": False, "mention": "", "tier": "swift", "rank": 5}
+        return {"urgent": False, "mention": "", "tier": "normal", "rank": 6}
+
+    has_two_s = qtd_tier_s >= 2
+    has_three_s = qtd_tier_s >= 3
+
+    # Com Lúcifer (teto R$ 1.000)
+    if luci:
+        if eff_lds == 2 and (p_now <= 150 or (has_two_s and p_now <= 250)):
             return {
                 "urgent": True,
-                "mention": f"@everyone 🎯 FOCO {eff_lds} LDs (A COMBINAR)!",
-                "tier": "focus_5_8",
-                "rank": 2,
+                "mention": "@everyone 🔥 DUO LÚCIFER NO RANGE!",
+                "tier": "duo_premium",
+                "rank": 3,
             }
+        if eff_lds == 3 and (p_now <= 300 or (has_two_s and p_now <= 450)):
+            mention = "@everyone 👑🔥 JACKPOT LÚCIFER + 2 LDs BAIXOU!" if is_drop else "@everyone 👑🔥 JACKPOT: LÚCIFER + 2 LDs!"
+            return {"urgent": True, "mention": mention, "tier": "jackpot", "rank": 1}
+        if eff_lds == 4 and (p_now <= 700 or (has_three_s and p_now <= 900)):
+            mention = "@everyone 👑🔥 JACKPOT LÚCIFER + 3 LDs BAIXOU!" if is_drop else "@everyone 👑🔥 JACKPOT: LÚCIFER + 3 LDs!"
+            return {"urgent": True, "mention": mention, "tier": "jackpot", "rank": 1}
+        if eff_lds >= 5 and p_now <= 1000:
+            mention = "@everyone 👑🔥 JACKPOT LÚCIFER + 4+ LDs BAIXOU!" if is_drop else "@everyone 👑🔥 JACKPOT: LÚCIFER + 4+ LDs!"
+            return {"urgent": True, "mention": mention, "tier": "jackpot", "rank": 1}
 
-    # Tier 2: Duo Lúcifer (2 LDs com Lúcifer até R$ 1.000 ou A combinar)
-    if eff_lds == 2 and luci and (p_now is None or p_now <= 1000):
-        return {
-            "urgent": True,
-            "mention": "@everyone 🔥 DUO LÚCIFER (2 LDs)!",
-            "tier": "duo_premium",
-            "rank": 3,
-        }
+    # Sem Lúcifer (teto R$ 1.000)
+    else:
+        if eff_lds == 4 and (p_now <= 200 or (has_two_s and p_now <= 320)):
+            return {"urgent": True, "mention": "@everyone 💎 ALVO 4 LDs NO RANGE!", "tier": "target", "rank": 4}
+        if eff_lds == 5 and (p_now <= 400 or (has_two_s and p_now <= 550)):
+            mention = "@everyone 🎯🔥 FOCO 5 LDs BAIXOU DE PREÇO!" if is_drop else "@everyone 🎯 FOCO 5 LDs NO RANGE!"
+            return {"urgent": True, "mention": mention, "tier": "focus_5_8", "rank": 2}
+        if eff_lds == 6 and (p_now <= 600 or (has_two_s and p_now <= 800)):
+            mention = "@everyone 🎯🔥 FOCO 6 LDs BAIXOU DE PREÇO!" if is_drop else "@everyone 🎯 FOCO 6 LDs NO RANGE!"
+            return {"urgent": True, "mention": mention, "tier": "focus_5_8", "rank": 2}
+        if eff_lds == 7 and (p_now <= 900 or (has_two_s and p_now <= 1000)):
+            mention = "@everyone 🎯🔥 FOCO 7 LDs BAIXOU DE PREÇO!" if is_drop else "@everyone 🎯 FOCO 7 LDs NO RANGE!"
+            return {"urgent": True, "mention": mention, "tier": "focus_5_8", "rank": 2}
+        if eff_lds >= 8 and p_now <= 1000:
+            mention = f"@everyone 🎯🔥 FOCO {eff_lds} LDs BAIXOU DE PREÇO!" if is_drop else f"@everyone 🎯 FOCO {eff_lds} LDs NO RANGE!"
+            return {"urgent": True, "mention": mention, "tier": "focus_5_8", "rank": 2}
 
-    # Tier 3: Alvo secundário (3-4 LDs muito baratas)
-    in_target = (
-        p_now is not None
-        and (
-            (eff_lds == 3 and (p_now <= 200 or (p_now <= 250 and qtd_tier_s >= 1)))
-            or (eff_lds == 4 and (p_now <= 300 or (p_now <= 350 and qtd_tier_s >= 1)))
-        )
-    )
-    if in_target:
-        return {
-            "urgent": True,
-            "mention": "@everyone 💎 ALVO DE COMPRA NO RANGE!",
-            "tier": "target",
-            "rank": 4,
-        }
-
-    # Tier 4: Pechincha estatística ou queda >=15% dentro do teto elegível
-    price_cap = 2000 if eff_lds >= 5 else 1000
-    eligible_price_alert = p_now is not None and p_now <= price_cap and (eff_lds >= 3 or (eff_lds == 2 and luci))
-    if is_bargain and eligible_price_alert:
+    # Pechincha estatística ou queda >=15% dentro de R$ 1.000
+    eligible_bargain = eff_lds >= 4 or (eff_lds == 3 and luci and p_now <= 450)
+    if is_bargain and eligible_bargain:
         return {
             "urgent": True,
             "mention": "@everyone 💎 PECHINCHA ABAIXO DO MERCADO!",
             "tier": "bargain",
             "rank": 4,
         }
-    if is_drop and drop_pct >= 0.15 and eligible_price_alert:
+    if is_drop and drop_pct >= 0.15 and eligible_bargain:
         return {
             "urgent": True,
             "mention": "@everyone 📉 QUEDA DE PREÇO NO RANGE!",
@@ -967,23 +1041,66 @@ def _clean_mean(sorted_vals: list[float]) -> tuple[int, int]:
 
 
 def compute_market_detailed(conn: sqlite3.Connection) -> dict:
-    """Calcula faixas (Mediana P50 / P25 / Média), tabela detalhada por Qtd de LDs e avaliação por anúncio."""
+    """Calcula faixas BR, tabela separada LATAM/Gringo, estatísticas de vendidas e avaliação por anúncio."""
     rows = conn.execute("SELECT * FROM anuncios").fetchall()
+    fx_rates = get_fx_rates(conn)
+    usd_brl = float(fx_rates.get("USD", USD_TO_BRL))
+
     buckets: dict[tuple[str, str, str], list[float]] = {}
     ld_groups: dict[tuple[str, str], list[tuple[float, int]]] = {}
+    sold_groups: dict[tuple[str, str], list[float]] = {}
+    latam_groups: dict[str, list[tuple[float, int]]] = {}
+    latam_sold_groups: dict[str, list[float]] = {}
 
     for row in rows:
-        if row["moeda"] != "BRL" or row["preco_brl"] is None or row["preco_brl"] <= 0 or row["status"] != "ativo":
+        d = dict(row)
+        status = str(d.get("status") or "").lower()
+        if status not in ("ativo", "vendido"):
             continue
-        price = float(row["preco_brl"])
-        bkey = _bucket_keys(row["servidor"], row["qtd_lds"], row["swift_max"])
-        buckets.setdefault(bkey, []).append(price)
+        q = to_int(d.get("qtd_lds"))
+        latam = is_latam_or_foreign(d)
+        price = to_num(d.get("preco_vendido_brl") if status == "vendido" else d.get("preco_brl"))
+        if price is None and status == "vendido":
+            price = to_num(d.get("preco_brl"))
 
-        q = row["qtd_lds"]
+        # Para contas gringas só com US$ em obs_preco, converte para estudo na aba LATAM/Gringo
+        if price is None and latam:
+            m_usd = re.search(r"US\$\s*([\d.,]+)", str(d.get("obs_preco") or ""), re.I)
+            if m_usd:
+                raw_usd = to_num(m_usd.group(1).replace(",", ""))
+                if raw_usd and raw_usd > 0:
+                    price = round(raw_usd * usd_brl)
+
+        if price is None or price <= 0:
+            continue
+        if is_price_suspect(q, price):
+            continue
+
+        bkey = _bucket_keys(d.get("servidor") or "", q, to_int(d.get("swift_max")))
+        if latam:
+            if q is not None and q >= 0:
+                ld_label = "10+" if q >= 10 else str(q)
+                if status == "ativo":
+                    latam_groups.setdefault(ld_label, []).append((float(price), q))
+                else:
+                    latam_sold_groups.setdefault(ld_label, []).append(float(price))
+            continue
+
+        # Base BR pura (separa ativas de vendidas sem apagar as vendidas!)
+        if status == "vendido":
+            if q is not None and q >= 0:
+                ld_label = "10+" if q >= 10 else str(q)
+                for srv_key in (bkey[0], "Todos"):
+                    sold_groups.setdefault((srv_key, ld_label), []).append(float(price))
+            continue
+
+        if str(d.get("moeda") or "BRL").upper() != "BRL":
+            continue
+        buckets.setdefault(bkey, []).append(float(price))
         if q is not None and q >= 0:
             ld_label = "10+" if q >= 10 else str(q)
             for srv_key in (bkey[0], "Todos"):
-                ld_groups.setdefault((srv_key, ld_label), []).append((price, q))
+                ld_groups.setdefault((srv_key, ld_label), []).append((float(price), q))
 
     bucket_stats: dict[tuple[str, str, str], dict] = {}
     summary_rows: list[dict] = []
@@ -1006,48 +1123,67 @@ def compute_market_detailed(conn: sqlite3.Connection) -> dict:
         bucket_stats[bkey] = st
         summary_rows.append(st)
 
-    fx_rates = get_fx_rates(conn)
-    usd_brl = float(fx_rates.get("USD", USD_TO_BRL))
-    ld_table: list[dict] = []
-    for (srv_key, ld_label), pairs in sorted(
-        ld_groups.items(),
-        key=lambda x: (x[0][0], 10 if x[0][1] == "10+" else int(x[0][1])),
-    ):
+    def _build_ld_row(srv_key: str, ld_label: str, pairs: list[tuple[float, int]], s_vals_sold: list[float]) -> dict:
         svals = sorted(p for p, _ in pairs)
-        p50_val = round(statistics.median(svals))
-        media_limpa, outliers_rem = _clean_mean(svals)
+        p50_val = round(statistics.median(svals)) if svals else None
+        media_limpa, outliers_rem = _clean_mean(svals) if svals else (None, 0)
         r_ld_vals = [p / q for p, q in pairs if q >= 1]
         r_por_ld_p50 = round(statistics.median(r_ld_vals)) if r_ld_vals else None
         ld_sort = 10 if ld_label == "10+" else int(ld_label)
         g2g = g2g_floor_for_lds(ld_sort)
-        sf = SERVER_RESALE_FACTOR.get(norm_server(srv_key), 1.0 if srv_key == "Todos" else 0.90)
+        sf = SERVER_RESALE_FACTOR.get(norm_server(srv_key), 1.0 if srv_key in ("Todos", "LATAM / Gringo") else 0.90)
         g2g_lo = round(g2g[0] * sf) if g2g else None
         g2g_hi = round(g2g[1] * sf) if g2g else None
-        ld_table.append({
+        return {
             "servidor": srv_key,
             "ld_label": ld_label,
             "ld_sort": ld_sort,
             "amostras": len(svals),
-            "min": round(svals[0]),
-            "p25": round(_percentile(svals, 0.25)),
+            "min": round(svals[0]) if svals else None,
+            "p25": round(_percentile(svals, 0.25)) if svals else None,
             "p50": p50_val,
             "media": media_limpa,
             "outliers_removidos": outliers_rem,
-            "max": round(svals[-1]),
+            "max": round(svals[-1]) if svals else None,
             "r_por_ld_p50": r_por_ld_p50,
             "g2g_usd": f"US$ {g2g_lo}–{g2g_hi}" if g2g else "—",
             "g2g_net_brl": round(g2g_lo * G2G_NET_FACTOR * usd_brl) if g2g_lo else None,
-        })
+            "vendidas_n": len(s_vals_sold),
+            "vendidas_p50": round(statistics.median(s_vals_sold)) if s_vals_sold else None,
+        }
+
+    all_ld_keys = sorted(
+        set(ld_groups) | set(sold_groups),
+        key=lambda k: (k[0], 10 if k[1] == "10+" else int(k[1])),
+    )
+    ld_table: list[dict] = [
+        _build_ld_row(srv_key, ld_label, ld_groups.get((srv_key, ld_label), []), sold_groups.get((srv_key, ld_label), []))
+        for srv_key, ld_label in all_ld_keys
+    ]
+
+    all_latam_keys = sorted(
+        set(latam_groups) | set(latam_sold_groups),
+        key=lambda k: 10 if k == "10+" else int(k),
+    )
+    ld_table_latam: list[dict] = [
+        _build_ld_row("LATAM / Gringo", ld_label, latam_groups.get(ld_label, []), latam_sold_groups.get(ld_label, []))
+        for ld_label in all_latam_keys
+    ]
 
     evals: dict[int, tuple[str, bool]] = {}
     eval_details: dict[int, dict] = {}
     for row in rows:
-        aid = row["id"]
-        if row["moeda"] != "BRL" or row["preco_brl"] is None or row["preco_brl"] <= 0:
+        d = dict(row)
+        aid = d["id"]
+        if d.get("moeda") != "BRL" or d.get("preco_brl") is None or d.get("preco_brl") <= 0:
             evals[aid] = ("", False)
             eval_details[aid] = {"vs_mercado": "", "is_bargain": False, "pct_vs_p50": None, "p50_ref": None, "bucket_samples": 0}
             continue
-        bkey = _bucket_keys(row["servidor"], row["qtd_lds"], row["swift_max"])
+        if is_price_suspect(to_int(d.get("qtd_lds")), to_num(d.get("preco_brl"))):
+            evals[aid] = ("⚠️ Preço suspeito", False)
+            eval_details[aid] = {"vs_mercado": "⚠️ Preço suspeito", "is_bargain": False, "pct_vs_p50": None, "p50_ref": None, "bucket_samples": 0}
+            continue
+        bkey = _bucket_keys(d.get("servidor") or "", d.get("qtd_lds"), d.get("swift_max"))
         st = bucket_stats.get(bkey)
         if not st or st["amostras"] < 10:
             cnt = st["amostras"] if st else 0
@@ -1056,7 +1192,7 @@ def compute_market_detailed(conn: sqlite3.Connection) -> dict:
             eval_details[aid] = {"vs_mercado": msg, "is_bargain": False, "pct_vs_p50": None, "p50_ref": None, "bucket_samples": cnt}
             continue
         p50 = st["p50"]
-        pct_exact = (float(row["preco_brl"]) - p50) / p50 * 100
+        pct_exact = (float(d["preco_brl"]) - p50) / p50 * 100
         pct = round(pct_exact)
         p50_txt = f"R$ {p50:,}".replace(",", ".")
         if pct <= -30:
@@ -1076,7 +1212,13 @@ def compute_market_detailed(conn: sqlite3.Connection) -> dict:
             "bucket_samples": st["amostras"],
         }
 
-    return {"summary_buckets": summary_rows, "ld_table": ld_table, "evals": evals, "eval_details": eval_details}
+    return {
+        "summary_buckets": summary_rows,
+        "ld_table": ld_table,
+        "ld_table_latam": ld_table_latam,
+        "evals": evals,
+        "eval_details": eval_details,
+    }
 
 
 def compute_market_stats(conn: sqlite3.Connection) -> tuple[list[dict], dict[int, tuple[str, bool]]]:

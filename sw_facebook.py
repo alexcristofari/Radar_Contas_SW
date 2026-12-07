@@ -588,10 +588,74 @@ def run_scan(
     return 0
 
 
+FB_UNAVAILABLE_PHRASES = (
+    "este conteúdo não está disponível",
+    "this content isn't available",
+    "não está disponível no momento",
+    "content isn't available right now",
+    "página não encontrada",
+    "page isn't available",
+)
+
+
+def check_sold_fb_posts(profile_dir: Path, db_path: Path, max_checks: int = 10) -> int:
+    """Verifica posts antigos do Facebook com bom custo/LD e marca os apagados como vendidos."""
+    if not db_path.exists():
+        print("FB_SOLD_CHECK_SKIP no_db", flush=True)
+        return 0
+    conn = sw_db.get_connection(db_path)
+    rows = conn.execute(
+        "SELECT id, link_post, preco_brl FROM anuncios "
+        "WHERE status='ativo' AND link_post LIKE '%facebook.com/groups/%/posts/%' "
+        "ORDER BY (CASE WHEN COALESCE(qtd_lds, 0) >= 4 THEN 0 ELSE 1 END), COALESCE(preco_brl, 999999) ASC, id DESC LIMIT ?",
+        (max_checks,),
+    ).fetchall()
+    if not rows:
+        conn.close()
+        print("FB_SOLD_CHECK_OK checked=0 sold=0", flush=True)
+        return 0
+
+    sold_cnt = 0
+    checked_cnt = 0
+    auth_err = ""
+    with sync_playwright() as pw:
+        ctx = launch_fb_context(pw, profile_dir, minimized=True)
+        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        for r in rows:
+            url = r["link_post"]
+            try:
+                page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                time.sleep(1.5)
+                blk = _check_auth_or_block(page)
+                if blk:
+                    auth_err = blk
+                    break
+                checked_cnt += 1
+                body_low = (page.locator("body").inner_text() or "")[:2500].lower()
+                if any(ph in body_low for ph in FB_UNAVAILABLE_PHRASES):
+                    sw_db.mark_account_sold(conn, int(r["id"]), motivo="post_fb_apagado")
+                    sold_cnt += 1
+            except Exception:
+                continue
+        ctx.close()
+
+    if sold_cnt > 0:
+        import sw_html
+        sw_html.export_html(conn, BASE_DIR / "radar_sw.html")
+    conn.close()
+    if auth_err and checked_cnt == 0:
+        print(f"FB_SOLD_CHECK_AUTH {auth_err}", file=sys.stderr, flush=True)
+        return 2
+    print(f"FB_SOLD_CHECK_OK checked={checked_cnt} sold={sold_cnt}", flush=True)
+    return 0
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Coletor rápido multi-grupos do Facebook via Chrome local (Playwright).")
     parser.add_argument("--profile", default=str(DEFAULT_PROFILE), help="Diretório do perfil Chrome do Facebook.")
     parser.add_argument("--login", action="store_true", help="Abre Chrome para fazer login no Facebook.")
+    parser.add_argument("--check-sold", action="store_true", help="Verifica posts antigos apagados no Facebook e marca como vendidos.")
+    parser.add_argument("--max-checks", type=int, default=10, help="Limite de posts para checar no --check-sold.")
     parser.add_argument("--group-url", default="", help="URL única de grupo (sobrescreve fb_groups.json).")
     parser.add_argument("--groups-file", default=str(DEFAULT_GROUPS_FILE), help="JSON com lista de grupos BR/LATAM.")
     parser.add_argument("--hours", type=int, default=12, help="Janela máxima em horas.")
@@ -604,6 +668,8 @@ def main() -> None:
     profile_dir = Path(args.profile)
     if args.login:
         sys.exit(run_login(profile_dir, args.group_url or DEFAULT_GROUP_URL))
+    if args.check_sold:
+        sys.exit(check_sold_fb_posts(profile_dir, Path(args.db), max_checks=args.max_checks))
 
     groups = load_fb_groups(Path(args.groups_file), explicit_url=args.group_url)
     db_path = Path(args.db) if args.db else None

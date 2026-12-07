@@ -310,6 +310,30 @@ def main() -> None:
                 if sent:
                     actions.append(f"Alerta Discord enviado ({key})")
 
+            # Verificação diária leve de anúncios apagados no Facebook (marca como vendido)
+            today_s = datetime.now().strftime("%Y-%m-%d")
+            if (
+                not args.no_recovery
+                and not LOCK_PATH.exists()
+                and sw_db.get_meta(conn, "fb_sold_check_date") != today_s
+                and sw_db.get_meta(conn, "fb_last_scan_ts")
+            ):
+                try:
+                    sc_res = subprocess.run(
+                        [sys.executable, str(BASE_DIR / "sw_facebook.py"), "--check-sold", "--max-checks", "10", "--db", str(db_path)],
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=180,
+                    )
+                    if sc_res.returncode == 0:
+                        sw_db.set_meta(conn, "fb_sold_check_date", today_s)
+                        last_ln = (sc_res.stdout or "").strip().splitlines()[-1:] or ["ok"]
+                        actions.append(f"Checagem FB vendidas: {last_ln[0]}")
+                except Exception:
+                    pass
+
             sw_db.set_meta(conn, "watchdog_last_run", json.dumps({
                 "ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 "web": web_status,

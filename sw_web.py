@@ -9,6 +9,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
+import sw_db
+import sw_html
+
 BASE_DIR = Path(__file__).resolve().parent
 HTML_PATH = BASE_DIR / "radar_sw.html"
 XLSX_PATH = BASE_DIR / "sw_contas_fb.xlsx"
@@ -27,6 +30,7 @@ def _read_status() -> dict:
         ),
         "xlsx_exists": XLSX_PATH.exists(),
         "total_contas": None,
+        "total_vendidas": None,
         "wpp_last_scan": None,
         "fb_last_scan": None,
     }
@@ -39,6 +43,8 @@ def _read_status() -> dict:
                 if cand in tables:
                     q = f"SELECT COUNT(*) FROM {cand} WHERE status='ativo'" if cand == "anuncios" else f"SELECT COUNT(*) FROM {cand}"
                     info["total_contas"] = cur.execute(q).fetchone()[0]
+                    if cand == "anuncios":
+                        info["total_vendidas"] = cur.execute("SELECT COUNT(*) FROM anuncios WHERE status='vendido'").fetchone()[0]
                     break
             if "radar_meta" in tables:
                 cols = [r[1] for r in cur.execute("PRAGMA table_info(radar_meta)").fetchall()]
@@ -69,6 +75,52 @@ class RadarWebHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
         self.end_headers()
         self.wfile.write(data)
+
+    def _send_json(self, status: HTTPStatus, payload: dict) -> None:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self) -> None:
+        path = urlparse(self.path).path.rstrip("/")
+        if path not in ("/api/mark-sold", "/api/reopen"):
+            self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
+            return
+        try:
+            length = min(int(self.headers.get("Content-Length") or "0"), 65536)
+            raw = self.rfile.read(length) if length > 0 else b"{}"
+            body = json.loads(raw.decode("utf-8", errors="replace"))
+            aid = int(body.get("id") or 0)
+        except Exception:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_payload"})
+            return
+        if aid <= 0 or not DB_PATH.exists():
+            self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_id_or_db"})
+            return
+
+        conn = sw_db.get_connection(DB_PATH)
+        try:
+            if path == "/api/mark-sold":
+                motivo = str(body.get("motivo") or "manual")[:40]
+                row = sw_db.mark_account_sold(conn, aid, motivo=motivo)
+                if not row:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found"})
+                    return
+                sw_html.export_html(conn, HTML_PATH)
+                self._send_json(HTTPStatus.OK, {"ok": True, "id": aid, "status": "vendido"})
+            else:
+                ok = sw_db.reopen_account(conn, aid)
+                if not ok:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found_or_active"})
+                    return
+                sw_html.export_html(conn, HTML_PATH)
+                self._send_json(HTTPStatus.OK, {"ok": True, "id": aid, "status": "ativo"})
+        finally:
+            conn.close()
 
     def do_GET(self) -> None:
         path = urlparse(self.path).path.rstrip("/") or "/"

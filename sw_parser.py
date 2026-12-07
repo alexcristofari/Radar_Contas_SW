@@ -79,7 +79,7 @@ def _clean_fb_ui(text: str, vendor: str) -> str:
 
 # Detectores de âncoras para divisão universal de listas multi-contas
 SCROLL_RESOURCE_RE = re.compile(
-    r"\b(?:pergaminhos?|scrolls?|sumonad[ao]s?|invoca[çc][õo]es?|lend[áa]rios?|all\s*attribute|mystical|\bms\b|\bswc\b)\b",
+    r"\b(?:pergaminhos?|scrolls?|sumonad[ao]s?|invocar|invoca[çc][ãa]o|invoca[çc][õo]es?|summon|p/?\s*summon|lend[áa]rios?|all\s*attribute|mystical|\bms\b|\bswc\b)\b",
     re.I,
 )
 PRICE_ANCHOR_RE = re.compile(
@@ -356,6 +356,14 @@ def parse_price_and_lang(
     fx = fx_rates or FX_TO_BRL
     low = chunk.lower()
     is_latam = (region or "").upper() == "LATAM"
+    speed_nums = {
+        int(m.group(1))
+        for m in re.finditer(
+            r"(?:swi?ft|vio(?:lent)?|desp(?:air)?|spd|speed|top\s*speed|max\s*speed)[^\n]{0,25}?\+?(\d{3})",
+            chunk,
+            re.I,
+        )
+    }
 
     # 1. Moedas hispanas explícitas (MXN, COP, CLP, ARS, PEN) -> converte para BRL estimado
     latam_specs = (
@@ -413,11 +421,15 @@ def parse_price_and_lang(
 
     # 4. Post em grupo LATAM com preço em moeda local implícita (ex: "precio 1200" em grupo MXN)
     if is_latam and "r$" not in low:
-        m_es = re.search(r"(?:precio|valor|venta|pido|en)\s*:?\s*\$?\s*([\d.,]+)\s*(k)?", chunk, re.I)
+        m_es = re.search(
+            r"(?:precio|valor|venta|pido)\s*:?\s*\$?\s*([\d.,]+)\s*(k)?(?!\s*(?:\*|nat\s*5|vio|swift|spd|dias|days))",
+            chunk,
+            re.I,
+        )
         if m_es:
             val = _num_br(m_es.group(1), kflag=bool(m_es.group(2)))
             cur = default_currency if default_currency in fx else "USD"
-            if val is not None and val > 0:
+            if val is not None and val > 0 and int(round(val)) not in speed_nums:
                 brl = round(val * fx[cur])
                 if 20 <= brl <= 50000:
                     orig_txt = f"{int(round(val)):,}".replace(",", ".")
@@ -442,24 +454,32 @@ def parse_price_and_lang(
         r"(?:^|\n)\s*([\d.,]+)\s*(k)?\s*$",
     )
     for pat in price_pats:
-        m = re.search(pat, chunk, re.I | re.M)
-        if m:
+        for m in re.finditer(pat, chunk, re.I | re.M):
             raw = m.group(1)
             kflag = m.group(2) if (m.lastindex and m.lastindex >= 2) else None
             val = _num_br(raw, kflag=bool(kflag))
-            if val is not None and 15 <= val <= 100000:
-                return val, "", False, "pt", "BRL"
+            if val is None or not (15 <= val <= 100000):
+                continue
+            ls = chunk.rfind("\n", 0, m.start()) + 1
+            le = chunk.find("\n", m.end())
+            full_ln = chunk[ls : (len(chunk) if le == -1 else le)]
+            if pat.startswith("(?:^|\\n)") and (
+                re.search(r"\b(?:swift|vio(?:lent)?|desp(?:air)?|spd|speed|6\*|nat\s*5|pontos|siege|dias|days)\b", full_ln, re.I)
+                or int(round(val)) in speed_nums
+            ):
+                continue
+            return val, "", False, "pt", "BRL"
 
     # Fallback para listas enxutas (ex: "7 lds Giana + ... 950" ou "8 lds 1.200" ou "5 lds 1k")
     if LD_LEXICON_RE.search(chunk) or _line_has_ld_count(chunk):
         for ln in reversed(chunk.splitlines()):
             s = URL_RE.sub("", ln).strip()
-            if not s or re.search(r"\b(?:cristal|mana|scroll|pergaminho|ms\b|swift|vio|despair|spd|speed|dias|days|6\*|nat\s*5|toa|100f|moedas|devilmon|reap)\b", s, re.I):
+            if not s or re.search(r"\b(?:cristal|mana|scroll|pergaminho|ms\b|swift|vio|despair|spd|speed|dias|days|6\*|nat\s*5|toa|100f|moedas|devilmon|reap|pontos|siege|skin)\b", s, re.I):
                 continue
             m_tail = re.search(r"(?:[-–:=|]\s*|\s+)([\d.,]+)\s*(k)?\s*(?:mid\s*incluso)?\s*[\.\!\)]*$", s, re.I)
             if m_tail:
                 val = _num_br(m_tail.group(1), kflag=bool(m_tail.group(2)))
-                if val is not None and 80 <= val <= 15000:
+                if val is not None and 80 <= val <= 15000 and int(round(val)) not in speed_nums:
                     return val, "", False, "pt", "BRL"
     return None, "A combinar", False, "pt", "BRL"
 
@@ -544,13 +564,21 @@ def extract_lds(chunk: str, qtd_lds: int | None) -> str:
         if not ln:
             continue
         low = ln.lower()
-        if any(k in low for k in ("valor", "r$", "swift", "vio", "despair", "desp ", "pergaminho", "cristal", "mana", "devilmon", "troco por")) and not LD_LEXICON_RE.search(low):
+        if re.search(r"(?:pontos?\s*siege|skin\s+do|crista(?:l|is)|mana|devilmon|pergaminho)", low):
+            continue
+        if any(k in low for k in ("valor", "r$", "swift", "vio", "despair", "desp ", "troco por")) and not LD_LEXICON_RE.search(low):
             continue
         if LD_LEXICON_RE.search(low):
             picked.append(ln)
     if picked:
         return " + ".join(picked)[:240]
-    return f"{qtd_lds} LDs (ver album)" if qtd_lds is not None else URL_RE.sub("", chunk.splitlines()[0]).strip()[:120]
+    if qtd_lds is not None:
+        return f"{qtd_lds} LDs (ver album)"
+    clean_lines = [
+        ln for ln in lines
+        if ln and not re.search(r"(?:pontos?\s*siege|skin\s+do|crista(?:l|is)|pergaminho)", ln, re.I)
+    ]
+    return (clean_lines[0] if clean_lines else URL_RE.sub("", chunk.splitlines()[0]).strip())[:120]
 
 
 def normalize_records_with_quarantine(
@@ -601,6 +629,11 @@ def normalize_records_with_quarantine(
 
             preco_brl, obs, foreign, idioma, moeda = parse_price_and_lang(ch, region=region, default_currency=def_cur, fx_rates=fx_rates)
             qtd_lds = parse_qtd_lds(ch)
+            # Evita confundir 20 pergaminhos LDs (sem nomes equivalentes) com conta de 20 LDs
+            if qtd_lds is not None and qtd_lds >= 12:
+                distinct_names = {m.group(0).lower() for m in LD_LEXICON_RE.finditer(ch)}
+                if (preco_brl is not None and preco_brl < qtd_lds * 150) and len(distinct_names) < 5:
+                    qtd_lds = None
             lds_text = extract_lds(ch, qtd_lds)
             has_open_plus = bool(
                 re.search(r"(?:\+\s*friends?|\band\s+friends?|\be\s+companhia|\be\s+amigos|\+\s*etc\b|\+\s*(?:\d+\s+)?l&?n?ds?\b)", ch, re.I)

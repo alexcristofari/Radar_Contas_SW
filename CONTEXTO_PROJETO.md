@@ -31,18 +31,14 @@ O usuário compra contas de **Summoners War** subprecificadas no **Brasil e Amé
   - **0 LD e 1 LD (qualquer monstro, mesmo Lúcifer):** ignoradas.
   - **2 LDs:** **só entram se tiverem Lúcifer**; qualquer 2 LDs sem Lúcifer é ignorada.
   - Contas antigas fora dessa regra no SQLite foram arquivadas com `status = 'ignorado'`.
-- **Hierarquia de Alertas (`@everyone` no Discord):**
-  1. **`jackpot` (`👑`, rank 1):** Lúcifer + 3+ LDs até `R$ 2.000` (ou *A combinar*).
-  2. **`focus_5_8` (`🎯 FOCO PRINCIPAL`, rank 2 — `FOCUS_5_8_MAX_BRL`):**
-     - `5 LDs`: `<= R$ 550` (ou *A combinar* com Tier S/S+)
-     - `6 LDs`: `<= R$ 950` (ou *A combinar*)
-     - `7 LDs`: `<= R$ 1.300` (ou *A combinar*)
-     - `8+ LDs`: `<= R$ 1.800` (ou *A combinar*)
-  3. **`duo_premium` (`🔥`, rank 3):** `2 LDs` **com Lúcifer** até `R$ 1.000` (ou *A combinar*).
-  4. **`target` (`💎`, rank 4):** `3 LDs <= R$ 200` (`<= 250` com Tier S) ou `4 LDs <= R$ 300` (`<= 350` com Tier S).
-  5. **`bargain` / `drop` (`💎` / `📉`, rank 4):** desconto `<= -30%` vs Mediana `P50` ou queda `>= 15%` (teto `R$ 2.000` para 5+ LDs; `R$ 1.000` para 3–4 LDs / Duo Lúcifer).
-- **Re-alerta inteligente de Repost:** contas em `jackpot`, `focus_5_8` ou `duo_premium` repostadas após **`>= 20h`** ou por um **vendedor diferente** disparam novamente no Discord com tag **`♻️ Repost`**.
-- **Moedas LATAM vs. Gringas:** contas vindas de grupos LATAM (`MXN`, `COP`, `CLP`, `ARS`, `PEN`, `USD`, `EUR`) têm o preço convertido para `~R$` pelo câmbio diário e **participam normalmente dos alertas `@everyone`** se entrarem no range (sem distorcer as medianas BR, que usam apenas `moeda='BRL'`). Contas gringas em USD/EUR de grupos BR continuam silenciosas (`foreign` / `lucifer_usd`).
+- **Teto rígido de orçamento para `@everyone`: `R$ 1.000`** (contas acima de R\$ 1.000 ou `A combinar` entram silenciosamente no banco, sem pingar). Preços suspeitos (`is_price_suspect`) e grupos LATAM/gringos também ficam **silenciosos** no Discord por enquanto.
+- **Gatilhos de Alerta (`@everyone` no Discord, `preco_brl <= R$ 1.000`):**
+  - **Com Lúcifer:** `2 LDs <= R$ 150` (`<= R$ 250` c/ Tier S) • `3 LDs <= R$ 300` (`<= R$ 450` c/ 2+ S) • `4 LDs <= R$ 700` (`<= R$ 900` c/ 3+ S) • `5+ LDs <= R$ 1.000`.
+  - **Sem Lúcifer:** `4 LDs <= R$ 200` (`<= R$ 320` c/ 2+ S) • `5 LDs <= R$ 400` (`<= R$ 550` c/ 2+ S) • `6 LDs <= R$ 600` (`<= R$ 800` c/ 2+ S) • `7 LDs <= R$ 900` (`<= R$ 1.000` c/ 2+ S) • `8+ LDs <= R$ 1.000`.
+  - **Pechincha / Queda:** `>= 4 LDs` (ou `3 LDs + Lúcifer <= R$ 450`) com desconto `<= -30%` vs Mediana ou queda `>= 15%`, dentro de `R$ 1.000`.
+- **Contas Vendidas (`status = 'vendido'`):** nunca são apagadas; preservam `preco_vendido_brl`, alimentam a coluna `Vendidas (P50)` na referência por LD e aparecem na aba **`✅ Vendidas`**. Podem ser marcadas em 1 clique pelo painel (`POST /api/mark-sold`) ou automaticamente 1×/dia pelo `sw_watchdog.py` (`sw_facebook.py --check-sold`).
+- **Re-alerta inteligente de Repost:** contas urgentes dentro do range repostadas após **`>= 20h`** ou por um **vendedor diferente** disparam novamente no Discord com tag **`♻️ Repost`**.
+- **Moedas LATAM vs. BR no painel:** os grupos LATAM continuam coletando normalmente em segundo plano e têm aba própria **`🌎 LATAM / Gringo`** na Base de Preços por Qtd de LDs; na lista de contas, o padrão mostra **apenas Brasil** (com botão **`🌎 Mostrar LATAM / Gringo`** para visualizar quando quiser).
 
 ---
 

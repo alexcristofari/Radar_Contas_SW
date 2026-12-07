@@ -42,7 +42,8 @@ flowchart LR
 - [x] **WhatsApp Modo Ao Vivo (`sw_wpp_live.py`):** 1 aba off-screen aberta 24/7 checando a barra lateral a cada 35s + reciclagem de Chrome a cada 6h.
 - [x] **Divisor Universal Multi-Contas (3 camadas):** marcadores explícitos (inclusive `1️⃣..9️⃣`), máquina de estados por âncoras repetidas e sinalização `multi_conta_nao_dividida` na Quarentena.
 - [x] **Reposts & Aba Recentes:** re-alerta automático (`♻️ Repost`) para contas quentes após 20h ou novo vendedor + toggle **Inéditas vs. Últimas Postadas / Reposts** no `radar_sw.html`.
-- [x] **Motor de ROI Realista & Aba `💰 Melhor ROI` (`sw_db.py` + `sw_html.py`):** estima lucro líquido descontando taxa G2G + spread de saque (`0,8536×`) e taxa estimada de mid quando não incluso, ajusta por estágio (`Starter/Mid/Endgame`), cobre `2 LD Lúcifer`, `3 LD` e `9+ LDs`, aplica trava anti-ruído (`< R$ 25/LD`) e entrega aba dedicada + ordenações/filtros de ROI no `radar_sw.html`.
+- [x] **Motor de ROI Realista & Aba `💰 Melhor ROI` (`sw_db.py` + `sw_html.py`):** estima lucro líquido descontando taxa G2G + spread de saque (`0,8536×`) e taxa estimada de mid quando não incluso, ajusta por estágio (`Starter/Mid/Endgame`), cobre `2 LD Lúcifer`, `3 LD` e `9+ LDs`, aplica trava anti-ruído e entrega aba dedicada + ordenações/filtros de ROI no `radar_sw.html`.
+- [x] **Precisão Cirúrgica, Vendidas 1-Clique, Só Brasil + Base LATAM e Gatilhos ≤ R$ 1.000:** bloqueia `Vio +202` como preço, bloqueia `20 LDs` pergaminhos e `186 6*` LATAM, limpa `lds_texto`, calibra alerta rígido `<= R$ 1.000`, implementa `✅ Vendida`/`↩ Reabrir` (`sw_web.py` + detecção diária de posts apagados no Facebook via `sw_watchdog.py`), botões `Zap`/`📋` e aba **`🌎 LATAM / Gringo`** separada para estudo.
 
 ---
 
