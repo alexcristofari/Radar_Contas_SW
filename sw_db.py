@@ -1561,3 +1561,68 @@ def list_quarentena(conn: sqlite3.Connection, limit: int = 30) -> list[dict]:
         (limit,),
     ).fetchall()
     return [dict(r) for r in rows]
+
+
+def cleanup_legacy_bad_rows(conn: sqlite3.Connection, force: bool = False) -> dict:
+    """Limpeza one-shot de linhas legadas corrompidas (pergaminhos 20 LDs, speed como preço, LATAM suspeito)."""
+    if not force and get_meta(conn, "cleanup_legacy_v1") == "done":
+        return {
+            "skipped": True,
+            "ignored_scrolls": 0,
+            "fixed_speed_price": 0,
+            "fixed_latam_suspect": 0,
+            "total_changed": 0,
+        }
+
+    _, patterns = load_tier_dictionary(conn)
+    rows = conn.execute("SELECT * FROM anuncios WHERE status='ativo'").fetchall()
+
+    ignored_scrolls = 0
+    fixed_speed_price = 0
+    fixed_latam_suspect = 0
+
+    for r in rows:
+        row = dict(r)
+        aid = int(row["id"])
+        qtd = to_int(row.get("qtd_lds"))
+        price = to_num(row.get("preco_brl"))
+        if price is None:
+            continue
+
+        # 1) 20+ LDs com preço irreal e poucos monstros nomeados (ex.: "20 LDs" pergaminhos de invocação)
+        if qtd is not None and qtd >= 15 and price < (qtd * 150):
+            canon = extract_canonical_lds(str(row.get("lds_texto") or ""), patterns)
+            if len(canon) < 5:
+                conn.execute("UPDATE anuncios SET status='ignorado' WHERE id=?", (aid,))
+                ignored_scrolls += 1
+                continue
+
+        # 2) Velocidade de runa capturada como preço (ex.: Vio +202 -> R$ 202 em conta de 8 LDs)
+        speed_nums = set(re.findall(r"\b\d{3}\b", str(row.get("runas_speed") or "")))
+        price_str = str(int(round(price)))
+        if is_price_suspect(qtd, price) and price_str in speed_nums:
+            conn.execute(
+                "UPDATE anuncios SET preco_brl=NULL, preco_inicial_brl=NULL, obs_preco='A combinar' WHERE id=?",
+                (aid,),
+            )
+            fixed_speed_price += 1
+            continue
+
+        # 3) Anúncio LATAM/gringo com preço suspeito (ex.: USD/CLP/MXN lido em R$ baixo demais)
+        if is_latam_or_foreign(row) and is_price_suspect(qtd, price):
+            conn.execute(
+                "UPDATE anuncios SET preco_brl=NULL, preco_inicial_brl=NULL, obs_preco='[LATAM] A combinar' WHERE id=?",
+                (aid,),
+            )
+            fixed_latam_suspect += 1
+
+    set_meta(conn, "cleanup_legacy_v1", "done")
+    conn.commit()
+    total_changed = ignored_scrolls + fixed_speed_price + fixed_latam_suspect
+    return {
+        "skipped": False,
+        "ignored_scrolls": ignored_scrolls,
+        "fixed_speed_price": fixed_speed_price,
+        "fixed_latam_suspect": fixed_latam_suspect,
+        "total_changed": total_changed,
+    }

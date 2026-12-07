@@ -3,6 +3,8 @@
 import argparse
 import json
 import sqlite3
+import subprocess
+import sys
 from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,6 +35,7 @@ def _read_status() -> dict:
         "total_vendidas": None,
         "wpp_last_scan": None,
         "fb_last_scan": None,
+        "autodeploy_last_run": None,
     }
     if DB_PATH.exists():
         try:
@@ -53,10 +56,39 @@ def _read_status() -> dict:
                     info["wpp_last_scan"] = rows.get("wpp_last_scan_ts")
                     info["wpp_live_heartbeat"] = rows.get("wpp_live_heartbeat")
                     info["fb_last_scan"] = rows.get("fb_last_scan_ts")
+                    raw_deploy = rows.get("autodeploy_last_run")
+                    if raw_deploy:
+                        try:
+                            info["autodeploy_last_run"] = json.loads(raw_deploy)
+                        except Exception:
+                            info["autodeploy_last_run"] = raw_deploy
             conn.close()
         except Exception as exc:
             info["db_note"] = str(exc)
     return info
+
+
+def _spawn_autodeploy(force_export: bool = False) -> bool:
+    script = BASE_DIR / "sw_autodeploy.py"
+    if not script.exists():
+        return False
+    cmd = [sys.executable, str(script), "--trigger", "web"]
+    if force_export:
+        cmd.append("--force-export")
+    flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+    try:
+        subprocess.Popen(
+            cmd,
+            cwd=str(BASE_DIR),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=flags,
+            close_fds=True,
+        )
+        return True
+    except Exception:
+        return False
 
 
 class RadarWebHandler(BaseHTTPRequestHandler):
@@ -87,17 +119,31 @@ class RadarWebHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path.rstrip("/")
-        if path not in ("/api/mark-sold", "/api/reopen"):
+        if path not in ("/api/mark-sold", "/api/reopen", "/api/deploy"):
             self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
             return
         try:
             length = min(int(self.headers.get("Content-Length") or "0"), 65536)
             raw = self.rfile.read(length) if length > 0 else b"{}"
-            body = json.loads(raw.decode("utf-8", errors="replace"))
-            aid = int(body.get("id") or 0)
+            body = json.loads(raw.decode("utf-8", errors="replace")) if raw.strip() else {}
+            if not isinstance(body, dict):
+                raise ValueError("not a dict")
         except Exception:
             self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_payload"})
             return
+
+        if path == "/api/deploy":
+            started = _spawn_autodeploy(force_export=bool(body.get("force_export")))
+            if not started:
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "deploy_spawn_failed"})
+                return
+            self._send_json(HTTPStatus.ACCEPTED, {"ok": True, "started": True, "trigger": "web"})
+            return
+
+        try:
+            aid = int(body.get("id") or 0)
+        except Exception:
+            aid = 0
         if aid <= 0 or not DB_PATH.exists():
             self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_id_or_db"})
             return

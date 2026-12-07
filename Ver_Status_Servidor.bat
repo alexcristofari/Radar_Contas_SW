@@ -17,4 +17,7 @@ echo.
 echo --- Ultimas 10 linhas: Watchdog ---
 powershell -NoProfile -Command "if (Test-Path 'dados\logs\radar_watchdog.log') { Get-Content 'dados\logs\radar_watchdog.log' -Tail 10 } else { Write-Host '(Sem log ainda)' }"
 echo.
+echo --- Ultimas 10 linhas: AutoDeploy ---
+powershell -NoProfile -Command "if (Test-Path 'dados\logs\radar_autodeploy.log') { Get-Content 'dados\logs\radar_autodeploy.log' -Tail 10 } else { Write-Host '(Sem log ainda)' }"
+echo.
 pause

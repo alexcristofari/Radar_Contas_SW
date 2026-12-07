@@ -1,5 +1,5 @@
 param(
-    [ValidateSet("wpp", "fb", "all", "watchdog")]
+    [ValidateSet("wpp", "fb", "all", "watchdog", "autodeploy")]
     [string]$Mode = "wpp"
 )
 
@@ -33,6 +33,12 @@ Push-Location $BaseDir
 try {
     if ($Mode -eq "watchdog") {
         & $PythonExe (Join-Path $BaseDir "sw_watchdog.py") 2>&1 | ForEach-Object {
+            $line = "$_"
+            $ts = Get-Date -Format "HH:mm:ss"
+            Add-Content -Path $LogFile -Value "[$ts] $line" -Encoding UTF8
+        }
+    } elseif ($Mode -eq "autodeploy") {
+        & $PythonExe (Join-Path $BaseDir "sw_autodeploy.py") --trigger scheduled 2>&1 | ForEach-Object {
             $line = "$_"
             $ts = Get-Date -Format "HH:mm:ss"
             Add-Content -Path $LogFile -Value "[$ts] $line" -Encoding UTF8

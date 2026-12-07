@@ -13,7 +13,7 @@ Este roadmap orienta a evolução contínua do **Radar de Contas SW** com foco e
 | **Upgrade Extra — Latência & Multi-Contas** | **WhatsApp Modo Ao Vivo (`sw_wpp_live.py`, ~35s)**, **Divisor universal multi-contas em 3 camadas (`sw_parser.py`)**, fim do grude de rajadas no WPP, re-alerta `♻️ Repost` e toggle **Inéditas / Reposts** no HTML | ✅ **Concluído em produção** |
 | **Pacote 2.5 — Motor de ROI & Filtros HTML** | Calibração com **mid na compra + spread saque (`0,8536×`) + estágio**, faixas `2 LD Lúcifer / 3 LD / 9+ LD`, trava anti-ruído e aba/filtros **💰 Melhor ROI** no `radar_sw.html` | ✅ **Concluído (pronto p/ deploy no note)** |
 | **Pacote 3 — Quarentena & ROI Real** | Alerta de "quase-perdidos" na Quarentena (`5+ LDs` / `Lúcifer`) + Aba **"Meu Estoque / ROI Real"** + calibração pelos preços reais de revenda | 🔜 **Próximo** |
-| **Pacote 4 — Escala, Mobilidade & Deploy** | Auto-sync/deploy (`Atualizar_Servidor.bat` ou pull automático no notebook), Tailscale (acesso 4G), grupos LATAM privados (`24k`), auditoria semanal da Quarentena e pisos G2G | 📋 **Planejado** |
+| **Pacote 4 — Escala, Mobilidade & Deploy** | Auto-Deploy GitOps no notebook (`sw_autodeploy.py` + `Ativar_AutoDeploy.bat` + `POST /api/deploy`) ✅ **Concluído**; Tailscale (4G), grupos LATAM privados (`24k`), auditoria semanal da Quarentena e pisos G2G 📋 **Planejado** |
 
 ---
 
@@ -44,6 +44,7 @@ flowchart LR
 - [x] **Reposts & Aba Recentes:** re-alerta automático (`♻️ Repost`) para contas quentes após 20h ou novo vendedor + toggle **Inéditas vs. Últimas Postadas / Reposts** no `radar_sw.html`.
 - [x] **Motor de ROI Realista & Aba `💰 Melhor ROI` (`sw_db.py` + `sw_html.py`):** estima lucro líquido descontando taxa G2G + spread de saque (`0,8536×`) e taxa estimada de mid quando não incluso, ajusta por estágio (`Starter/Mid/Endgame`), cobre `2 LD Lúcifer`, `3 LD` e `9+ LDs`, aplica trava anti-ruído e entrega aba dedicada + ordenações/filtros de ROI no `radar_sw.html`.
 - [x] **Precisão Cirúrgica, Vendidas 1-Clique, Só Brasil + Base LATAM e Gatilhos ≤ R$ 1.000:** bloqueia `Vio +202` como preço, bloqueia `20 LDs` pergaminhos e `186 6*` LATAM, limpa `lds_texto`, calibra alerta rígido `<= R$ 1.000`, implementa `✅ Vendida`/`↩ Reabrir` (`sw_web.py` + detecção diária de posts apagados no Facebook via `sw_watchdog.py`), botões `Zap`/`📋` e aba **`🌎 LATAM / Gringo`** separada para estudo.
+- [x] **GitOps Auto-Deploy Automático (`sw_autodeploy.py` + `Ativar_AutoDeploy.bat` + `POST /api/deploy`):** o notebook consulta `origin/main` a cada 5 min (`RadarSW_AutoDeploy`) ou sob demanda via HTTP (`POST /api/deploy`), aplica `git pull --ff-only`, valida todos os módulos com `py_compile` (fazendo `git reset --hard` automático se houver erro), executa limpeza legada one-shot (`cleanup_legacy_bad_rows`), re-exporta HTML/Excel, reinicia seletivamente `RadarSW_WhatsApp` / `RadarSW_Web` e reporta no Discord.
 
 ---
 
@@ -60,8 +61,7 @@ flowchart LR
    - Tag ou filtro dedicado para acompanhar revendedores recorrentes com alto volume de contas boas (`+55 75 8296-1323`, etc.) e comparar rapidamente o histórico de preços do mesmo vendedor.
 
 ### Pacote 4 — Escala, Mobilidade & Deploy Sem Atrito
-4. **Atalho de Deploy no Notebook (`Atualizar_Servidor.bat`):**
-   - Script 1 clique (ou checagem opcional no Watchdog) que faz `git pull`, reinicia `RadarSW_WhatsApp` e `RadarSW_Web`, e re-exporta `radar_sw.html` — tornando o fluxo **editar no PC → rodar no notebook** instantâneo.
+4. **Ativar Auto-Deploy em 1 clique no Notebook (`Ativar_AutoDeploy.bat`):** ✅ **Implementado (`sw_autodeploy.py`) — falta apenas rodar 1× no notebook.**
 5. **Ativar Grupos LATAM Privados (`fb_groups.json`):**
    - Assim que entrar no grupo privado de **24k membros** (`333070113553851`), trocar `"enabled": true` em `fb_groups.json` (e avaliar ligar México/Colômbia).
 6. **Acesso Externo no 4G (Tailscale):**
