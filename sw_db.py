@@ -11,6 +11,17 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
+DEFAULT_DB = Path(__file__).resolve().parent / "dados" / "sw_mercado.db"
+
+PLATFORM_FEES: dict[str, float] = {
+    "PlayerAuctions": 18.0,
+    "Eldorado": 10.0,
+    "G2G": 12.0,
+    "EpicNPC": 5.0,
+    "Direto": 0.0,
+}
+WITHDRAW_SPREAD_FACTOR = 0.97
+
 TIER_WEIGHT = {"S+": 100, "S": 50, "A": 25, "B": 10}
 TIER_RANK = {"S+": 4, "S": 3, "A": 2, "B": 1}
 
@@ -211,6 +222,32 @@ def init_schema(conn: sqlite3.Connection) -> None:
             link_post TEXT DEFAULT '',
             motivo TEXT DEFAULT '',
             resolvido INTEGER DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS meu_estoque (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            anuncio_id INTEGER,
+            titulo TEXT DEFAULT '',
+            servidor TEXT DEFAULT 'Global',
+            qtd_lds INTEGER,
+            tem_lucifer INTEGER DEFAULT 0,
+            lds_texto TEXT DEFAULT '',
+            email_dedicado TEXT DEFAULT '',
+            imgur_url TEXT DEFAULT '',
+            custo_compra_brl REAL DEFAULT 0,
+            custo_mid_brl REAL DEFAULT 0,
+            data_compra TEXT DEFAULT '',
+            preco_pa_usd REAL,
+            preco_eldorado_usd REAL,
+            preco_g2g_usd REAL,
+            status TEXT DEFAULT 'estoque',
+            plataforma_venda TEXT DEFAULT '',
+            preco_venda_usd REAL,
+            taxa_pct REAL,
+            liquido_brl REAL,
+            data_venda TEXT DEFAULT '',
+            notas TEXT DEFAULT '',
+            criado_em TEXT DEFAULT '',
+            atualizado_em TEXT DEFAULT ''
         );
     """)
     for name, tier, aliases in DEFAULT_TIERS:
@@ -630,11 +667,13 @@ def is_price_suspect(qtd_lds: int | None, price_brl: float | None) -> bool:
     if qtd_lds is None or price_brl is None or price_brl <= 0 or qtd_lds < 4:
         return False
     per_ld = price_brl / qtd_lds
-    if qtd_lds <= 5:
-        return per_ld < 35
+    if qtd_lds == 4:
+        return per_ld < 15
+    if qtd_lds == 5:
+        return per_ld < 20
     if qtd_lds <= 7:
-        return per_ld < 55
-    return per_ld < 80
+        return per_ld < 45
+    return per_ld < 70
 
 
 def mark_account_sold(
@@ -692,13 +731,19 @@ def g2g_floor_for_lds(qtd_lds: int | None, has_lucifer: bool = False) -> tuple[i
     return (350 + extra * 38, 500 + extra * 55)
 
 
-def estimate_resale_margin(row: dict, fx_rates: dict[str, float] | None = None) -> dict | None:
+def estimate_resale_margin(
+    row: dict,
+    fx_rates: dict[str, float] | None = None,
+    floor_overrides: dict[int, tuple[int, int]] | None = None,
+) -> dict | None:
     """Estima piso/realista/teto G2G descontando taxa da plataforma, spread de saque, mid e estágio."""
     qtd = to_int(row.get("qtd_lds"))
     luci = bool(row.get("tem_lucifer"))
     pair = g2g_floor_for_lds(qtd, has_lucifer=luci)
     if not pair or qtd is None:
         return None
+    if floor_overrides and qtd in floor_overrides:
+        pair = floor_overrides[qtd]
     usd_brl = float((fx_rates or DEFAULT_FX_TO_BRL).get("USD", USD_TO_BRL))
     ns = norm_server(row.get("servidor") or "")
     srv_factor = SERVER_RESALE_FACTOR.get(ns, 0.90)
@@ -1564,10 +1609,11 @@ def list_quarentena(conn: sqlite3.Connection, limit: int = 30) -> list[dict]:
 
 
 def cleanup_legacy_bad_rows(conn: sqlite3.Connection, force: bool = False) -> dict:
-    """Limpeza one-shot de linhas legadas corrompidas (pergaminhos 20 LDs, speed como preço, LATAM suspeito)."""
-    if not force and get_meta(conn, "cleanup_legacy_v1") == "done":
+    """Limpeza one-shot de linhas legadas corrompidas (inelegíveis, pergaminhos 20 LDs, speed como preço, LATAM suspeito)."""
+    if not force and get_meta(conn, "cleanup_legacy_v2") == "done":
         return {
             "skipped": True,
+            "ignored_ineligible": 0,
             "ignored_scrolls": 0,
             "fixed_speed_price": 0,
             "fixed_latam_suspect": 0,
@@ -1577,6 +1623,7 @@ def cleanup_legacy_bad_rows(conn: sqlite3.Connection, force: bool = False) -> di
     _, patterns = load_tier_dictionary(conn)
     rows = conn.execute("SELECT * FROM anuncios WHERE status='ativo'").fetchall()
 
+    ignored_ineligible = 0
     ignored_scrolls = 0
     fixed_speed_price = 0
     fixed_latam_suspect = 0
@@ -1585,6 +1632,14 @@ def cleanup_legacy_bad_rows(conn: sqlite3.Connection, force: bool = False) -> di
         row = dict(r)
         aid = int(row["id"])
         qtd = to_int(row.get("qtd_lds"))
+        luci = bool(row.get("tem_lucifer"))
+
+        # 0) Contas legadas inelegíveis (0 LD, 1 LD ou 2 LDs sem Lúcifer)
+        if qtd is not None and (qtd < 2 or (qtd == 2 and not luci)):
+            conn.execute("UPDATE anuncios SET status='ignorado' WHERE id=?", (aid,))
+            ignored_ineligible += 1
+            continue
+
         price = to_num(row.get("preco_brl"))
         if price is None:
             continue
@@ -1616,13 +1671,267 @@ def cleanup_legacy_bad_rows(conn: sqlite3.Connection, force: bool = False) -> di
             )
             fixed_latam_suspect += 1
 
-    set_meta(conn, "cleanup_legacy_v1", "done")
+    set_meta(conn, "cleanup_legacy_v2", "done")
     conn.commit()
-    total_changed = ignored_scrolls + fixed_speed_price + fixed_latam_suspect
+    total_changed = ignored_ineligible + ignored_scrolls + fixed_speed_price + fixed_latam_suspect
     return {
         "skipped": False,
+        "ignored_ineligible": ignored_ineligible,
         "ignored_scrolls": ignored_scrolls,
         "fixed_speed_price": fixed_speed_price,
         "fixed_latam_suspect": fixed_latam_suspect,
         "total_changed": total_changed,
+    }
+
+
+def _parse_date_only(s: str):
+    txt = str(s or "").strip()
+    if not txt:
+        return None
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%Y-%m-%d %H:%M:%S", "%d/%m/%Y %H:%M"):
+        try:
+            return datetime.strptime(txt[:19], fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def _detect_lucifer_text(lds_texto: str, titulo: str = "") -> int:
+    low = strip_accents(f"{lds_texto} {titulo}").lower()
+    return 1 if re.search(r"\bluci(?:fer)?\b", low) else 0
+
+
+def _enrich_inventory_row(row: dict, usd_brl: float) -> dict:
+    c_comp = float(to_num(row.get("custo_compra_brl")) or 0.0)
+    c_mid = float(to_num(row.get("custo_mid_brl")) or 0.0)
+    custo_total = round(c_comp + c_mid, 2)
+    row["custo_compra_brl"] = round(c_comp, 2)
+    row["custo_mid_brl"] = round(c_mid, 2)
+    row["custo_total_brl"] = custo_total
+
+    st = str(row.get("status") or "estoque").lower()
+    d_start = _parse_date_only(row.get("data_compra") or "") or _parse_date_only(row.get("criado_em") or "")
+    d_end = (_parse_date_only(row.get("data_venda") or "") or _parse_date_only(row.get("atualizado_em") or "")) if st == "vendida" else datetime.now().date()
+    row["dias_giro"] = max(0, (d_end - d_start).days) if (d_start and d_end) else None
+
+    for key, field, fee_pct in (
+        ("pa", "preco_pa_usd", PLATFORM_FEES["PlayerAuctions"]),
+        ("eld", "preco_eldorado_usd", PLATFORM_FEES["Eldorado"]),
+        ("g2g", "preco_g2g_usd", PLATFORM_FEES["G2G"]),
+    ):
+        p_usd = to_num(row.get(field))
+        if p_usd is not None and p_usd > 0:
+            net_brl = round(float(p_usd) * (1.0 - fee_pct / 100.0) * WITHDRAW_SPREAD_FACTOR * usd_brl)
+            profit_brl = round(net_brl - custo_total)
+            roi_pct = round((profit_brl / custo_total) * 100) if custo_total > 0 else None
+        else:
+            net_brl = profit_brl = roi_pct = None
+        row[f"est_{key}_net_brl"] = net_brl
+        row[f"est_{key}_profit_brl"] = profit_brl
+        row[f"est_{key}_roi_pct"] = roi_pct
+
+    liq = to_num(row.get("liquido_brl"))
+    if st == "vendida" and liq is not None:
+        lucro_real = round(float(liq) - custo_total, 2)
+        roi_real = round((lucro_real / custo_total) * 100, 1) if custo_total > 0 else None
+    else:
+        lucro_real = None
+        roi_real = None
+    row["lucro_real_brl"] = lucro_real
+    row["roi_real_pct"] = roi_real
+    return row
+
+
+def list_inventory(conn: sqlite3.Connection, fx_rates: dict[str, float] | None = None) -> list[dict]:
+    """Lista todas as contas do Meu Estoque enriquecidas com lucro/ROI estimado e real."""
+    rates = fx_rates or get_fx_rates(conn)
+    usd_brl = float(rates.get("USD", USD_TO_BRL))
+    rows = conn.execute(
+        "SELECT * FROM meu_estoque ORDER BY CASE WHEN status='estoque' THEN 0 ELSE 1 END, id DESC"
+    ).fetchall()
+    return [_enrich_inventory_row(dict(r), usd_brl) for r in rows]
+
+
+def upsert_inventory_item(
+    conn: sqlite3.Connection,
+    item: dict,
+    fx_rates: dict[str, float] | None = None,
+) -> dict:
+    """Insere ou atualiza uma conta em meu_estoque (sem armazenar senhas)."""
+    rates = fx_rates or get_fx_rates(conn)
+    usd_brl = float(rates.get("USD", USD_TO_BRL))
+    now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    iid = to_int(item.get("id"))
+    existing = None
+    if iid:
+        existing = conn.execute("SELECT * FROM meu_estoque WHERE id=?", (iid,)).fetchone()
+        existing = dict(existing) if existing else None
+
+    lds_texto = str(item.get("lds_texto") if "lds_texto" in item else (existing or {}).get("lds_texto") or "").strip()
+    titulo = str(item.get("titulo") if "titulo" in item else (existing or {}).get("titulo") or lds_texto[:80]).strip()
+    if not titulo and lds_texto:
+        titulo = lds_texto[:80]
+    servidor = str(item.get("servidor") if "servidor" in item else (existing or {}).get("servidor") or "Global").strip() or "Global"
+    qtd_lds = to_int(item.get("qtd_lds")) if "qtd_lds" in item else (existing or {}).get("qtd_lds")
+    tem_lucifer = (
+        int(bool(item.get("tem_lucifer")))
+        if "tem_lucifer" in item
+        else _detect_lucifer_text(lds_texto, titulo)
+    )
+    anuncio_id = to_int(item.get("anuncio_id")) if "anuncio_id" in item else (existing or {}).get("anuncio_id")
+    email_dedicado = str(item.get("email_dedicado") if "email_dedicado" in item else (existing or {}).get("email_dedicado") or "").strip()[:120]
+    imgur_url = str(item.get("imgur_url") if "imgur_url" in item else (existing or {}).get("imgur_url") or "").strip()[:240]
+    custo_compra = float(to_num(item.get("custo_compra_brl")) or 0.0) if "custo_compra_brl" in item else float((existing or {}).get("custo_compra_brl") or 0.0)
+    custo_mid = float(to_num(item.get("custo_mid_brl")) or 0.0) if "custo_mid_brl" in item else float((existing or {}).get("custo_mid_brl") or 0.0)
+    data_compra = str(item.get("data_compra") if "data_compra" in item else (existing or {}).get("data_compra") or datetime.now().strftime("%Y-%m-%d")).strip()[:20]
+
+    preco_pa = to_num(item.get("preco_pa_usd")) if "preco_pa_usd" in item else (existing or {}).get("preco_pa_usd")
+    preco_eld = to_num(item.get("preco_eldorado_usd")) if "preco_eldorado_usd" in item else (existing or {}).get("preco_eldorado_usd")
+    preco_g2g = to_num(item.get("preco_g2g_usd")) if "preco_g2g_usd" in item else (existing or {}).get("preco_g2g_usd")
+
+    status = str(item.get("status") if "status" in item else (existing or {}).get("status") or "estoque").strip().lower()
+    if status not in ("estoque", "vendida"):
+        status = "estoque"
+
+    plat = str(item.get("plataforma_venda") if "plataforma_venda" in item else (existing or {}).get("plataforma_venda") or "").strip()[:40]
+    p_venda = to_num(item.get("preco_venda_usd")) if "preco_venda_usd" in item else (existing or {}).get("preco_venda_usd")
+    taxa_pct = to_num(item.get("taxa_pct")) if "taxa_pct" in item else (existing or {}).get("taxa_pct")
+    if taxa_pct is None and plat:
+        taxa_pct = PLATFORM_FEES.get(plat, 10.0)
+    liq = to_num(item.get("liquido_brl")) if "liquido_brl" in item else (existing or {}).get("liquido_brl")
+    if status == "vendida" and liq is None and p_venda is not None and p_venda > 0:
+        fee = float(taxa_pct if taxa_pct is not None else PLATFORM_FEES.get(plat, 10.0))
+        liq = round(float(p_venda) * (1.0 - fee / 100.0) * WITHDRAW_SPREAD_FACTOR * usd_brl, 2)
+    data_venda = str(item.get("data_venda") if "data_venda" in item else (existing or {}).get("data_venda") or "").strip()[:20]
+    notas = str(item.get("notas") if "notas" in item else (existing or {}).get("notas") or "").strip()[:500]
+
+    params = (
+        anuncio_id, titulo, servidor, qtd_lds, tem_lucifer, lds_texto, email_dedicado, imgur_url,
+        custo_compra, custo_mid, data_compra, preco_pa, preco_eld, preco_g2g,
+        status, plat, p_venda, taxa_pct, liq, data_venda, notas, now_s,
+    )
+    if existing:
+        conn.execute(
+            "UPDATE meu_estoque SET anuncio_id=?, titulo=?, servidor=?, qtd_lds=?, tem_lucifer=?, lds_texto=?, "
+            "email_dedicado=?, imgur_url=?, custo_compra_brl=?, custo_mid_brl=?, data_compra=?, preco_pa_usd=?, "
+            "preco_eldorado_usd=?, preco_g2g_usd=?, status=?, plataforma_venda=?, preco_venda_usd=?, taxa_pct=?, "
+            "liquido_brl=?, data_venda=?, notas=?, atualizado_em=? WHERE id=?",
+            (*params, existing["id"]),
+        )
+        saved_id = existing["id"]
+    else:
+        cur = conn.execute(
+            "INSERT INTO meu_estoque (anuncio_id, titulo, servidor, qtd_lds, tem_lucifer, lds_texto, "
+            "email_dedicado, imgur_url, custo_compra_brl, custo_mid_brl, data_compra, preco_pa_usd, "
+            "preco_eldorado_usd, preco_g2g_usd, status, plataforma_venda, preco_venda_usd, taxa_pct, "
+            "liquido_brl, data_venda, notas, atualizado_em, criado_em) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (*params, now_s),
+        )
+        saved_id = int(cur.lastrowid)
+    conn.commit()
+    row = conn.execute("SELECT * FROM meu_estoque WHERE id=?", (saved_id,)).fetchone()
+    return _enrich_inventory_row(dict(row), usd_brl)
+
+
+def mark_inventory_sold(
+    conn: sqlite3.Connection,
+    item_id: int,
+    plataforma: str,
+    preco_venda_usd: float,
+    taxa_pct: float | None = None,
+    liquido_brl: float | None = None,
+    data_venda: str = "",
+    fx_rates: dict[str, float] | None = None,
+) -> dict | None:
+    """Registra venda realizada de uma conta do Meu Estoque."""
+    row = conn.execute("SELECT * FROM meu_estoque WHERE id=?", (int(item_id),)).fetchone()
+    if not row:
+        return None
+    plat = (plataforma or "Eldorado").strip()
+    fee = float(taxa_pct) if taxa_pct is not None else PLATFORM_FEES.get(plat, 10.0)
+    return upsert_inventory_item(
+        conn,
+        {
+            "id": int(item_id),
+            "status": "vendida",
+            "plataforma_venda": plat,
+            "preco_venda_usd": float(preco_venda_usd),
+            "taxa_pct": fee,
+            "liquido_brl": liquido_brl,
+            "data_venda": (data_venda or datetime.now().strftime("%Y-%m-%d")).strip(),
+        },
+        fx_rates=fx_rates,
+    )
+
+
+def delete_inventory_item(conn: sqlite3.Connection, item_id: int) -> bool:
+    cur = conn.execute("DELETE FROM meu_estoque WHERE id=?", (int(item_id),))
+    conn.commit()
+    return cur.rowcount > 0
+
+
+def get_calibrated_floor_overrides(conn: sqlite3.Connection) -> dict[int, tuple[int, int]]:
+    """Retorna faixas (piso, teto) em USD calibradas por qtd_lds quando houver >= 2 vendas reais na faixa."""
+    rows = conn.execute(
+        "SELECT qtd_lds, preco_venda_usd, servidor FROM meu_estoque "
+        "WHERE status='vendida' AND preco_venda_usd IS NOT NULL AND preco_venda_usd > 0 AND qtd_lds IS NOT NULL"
+    ).fetchall()
+    by_qtd: dict[int, list[float]] = {}
+    for r in rows:
+        q = to_int(r["qtd_lds"])
+        p = to_num(r["preco_venda_usd"])
+        if q is None or p is None or p <= 0:
+            continue
+        srv_f = SERVER_RESALE_FACTOR.get(norm_server(r["servidor"] or "Global"), 1.0)
+        by_qtd.setdefault(q, []).append(float(p) / (srv_f if srv_f > 0 else 1.0))
+    overrides: dict[int, tuple[int, int]] = {}
+    for q, vals in by_qtd.items():
+        if len(vals) >= 2:
+            avg_usd = sum(vals) / len(vals)
+            overrides[q] = (max(10, round(avg_usd * 0.85)), max(15, round(avg_usd * 1.15)))
+    return overrides
+
+
+def compute_inventory_summary(conn: sqlite3.Connection, fx_rates: dict[str, float] | None = None) -> dict:
+    """Calcula KPIs financeiros do Meu Estoque e faixas calibradas por vendas reais."""
+    items = list_inventory(conn, fx_rates=fx_rates)
+    ativos = [it for it in items if it.get("status") == "estoque"]
+    vendidas = [it for it in items if it.get("status") == "vendida"]
+
+    investido_estoque = round(sum(it["custo_total_brl"] for it in ativos), 2)
+    investido_total = round(sum(it["custo_total_brl"] for it in items), 2)
+    listado_pa_usd = round(sum(float(it.get("preco_pa_usd") or 0) for it in ativos), 2)
+    listado_eld_usd = round(sum(float(it.get("preco_eldorado_usd") or 0) for it in ativos), 2)
+    est_liq_pa = round(sum(float(it.get("est_pa_net_brl") or 0) for it in ativos), 2)
+    est_liq_eld = round(sum(float(it.get("est_eld_net_brl") or 0) for it in ativos), 2)
+
+    receita_liq = round(sum(float(it.get("liquido_brl") or 0) for it in vendidas), 2)
+    custo_vendidas = round(sum(it["custo_total_brl"] for it in vendidas), 2)
+    lucro_realizado = round(sum(float(it.get("lucro_real_brl") or 0) for it in vendidas if it.get("lucro_real_brl") is not None), 2)
+    roi_real_medio = round((lucro_realizado / custo_vendidas) * 100, 1) if custo_vendidas > 0 and vendidas else None
+    giros = [it["dias_giro"] for it in vendidas if it.get("dias_giro") is not None]
+    giro_medio = round(sum(giros) / len(giros), 1) if giros else None
+
+    overrides = get_calibrated_floor_overrides(conn)
+    calibracao = [
+        {"qtd_lds": q, "floor_usd": pair[0], "ceil_usd": pair[1]}
+        for q, pair in sorted(overrides.items())
+    ]
+
+    return {
+        "total_itens": len(items),
+        "em_estoque": len(ativos),
+        "vendidas": len(vendidas),
+        "investido_estoque_brl": investido_estoque,
+        "investido_total_brl": investido_total,
+        "listado_pa_usd": listado_pa_usd,
+        "listado_eld_usd": listado_eld_usd,
+        "est_liquido_pa_brl": est_liq_pa,
+        "est_liquido_eld_brl": est_liq_eld,
+        "receita_liquida_brl": receita_liq,
+        "lucro_realizado_brl": lucro_realizado,
+        "roi_real_medio_pct": roi_real_medio,
+        "giro_medio_dias": giro_medio,
+        "calibracao_por_ld": calibracao,
     }

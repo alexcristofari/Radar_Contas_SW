@@ -207,6 +207,28 @@ HTML_TEMPLATE = """<!doctype html>
   .act-sold { border-color: rgba(52, 211, 153, 0.45); color: var(--green); }
   .act-sold:hover { background: rgba(52, 211, 153, 0.22); }
   .act-zap { border-color: rgba(52, 211, 153, 0.40); color: var(--green-soft); }
+  .inv-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+  .inv-card { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 8px 11px; }
+  .inv-card .lbl { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .3px; }
+  .inv-card .val { font-size: 17px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .inv-card .sub-l { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .inv-form { background: rgba(21, 16, 48, 0.96); border: 1px solid var(--border-strong); border-radius: 10px; padding: 11px 12px; margin-bottom: 10px; }
+  .inv-form-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+  .inv-field { display: flex; flex-direction: column; gap: 3px; }
+  .inv-field label { font-size: 11px; color: var(--muted); font-weight: 600; }
+  .inv-field input, .inv-field select {
+    background: var(--mb-0); border: 1px solid var(--border); color: var(--text);
+    border-radius: 7px; padding: 5px 8px; font-size: 12px; height: 30px; outline: none; width: 100%;
+  }
+  .inv-field input:focus, .inv-field select:focus { border-color: var(--mb-75); }
+  .btn-primary {
+    background: linear-gradient(135deg, var(--mb-50) 0%, var(--mb-75) 100%);
+    border: none; color: #fff; padding: 6px 13px; border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  .btn-primary:hover { filter: brightness(1.08); }
+  @media (max-width: 980px) {
+    .inv-grid, .inv-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
   .empty { text-align: center; color: var(--muted); padding: 24px; }
 
   @media (max-width: 980px) {
@@ -256,6 +278,7 @@ HTML_TEMPLATE = """<!doctype html>
       <button class="view-tab" data-view="focus" type="button">🎯 Foco 5–8+ LDs (<span id="tab-focus-cnt">0</span>)</button>
       <button class="view-tab" data-view="all" type="button">📊 Todas as Contas (<span id="tab-all-cnt">0</span>)</button>
       <button class="view-tab" data-view="sold" type="button">✅ Vendidas (<span id="tab-sold-cnt">0</span>)</button>
+      <button class="view-tab" data-view="inventory" type="button">💼 Meu Estoque (<span id="tab-inv-cnt">0</span>)</button>
     </div>
     <div class="sec-head">
       <h2 class="sec-title"><span id="view-heading">Contas Mais Recentes Adicionadas</span> (<span id="shown-count">0</span>)</h2>
@@ -321,7 +344,7 @@ HTML_TEMPLATE = """<!doctype html>
       <button class="pill" data-k="p1500" type="button">Até R$ 1.500</button>
       <button class="pill" data-k="showLatam" type="button">🌎 Mostrar LATAM / Gringo</button>
     </div>
-    <div class="acc-wrap">
+    <div class="acc-wrap" id="acc-list-wrap">
       <table class="acc-table">
         <colgroup>
           <col style="width:100px">
@@ -341,6 +364,74 @@ HTML_TEMPLATE = """<!doctype html>
         </thead>
         <tbody id="acc-body"></tbody>
       </table>
+    </div>
+    <div id="inventory-panel" class="hidden">
+      <div class="inv-grid" id="inv-kpis"></div>
+      <div class="controls" style="justify-content:space-between;margin-bottom:8px">
+        <div class="muted" id="inv-calib-note">Calibração automática de piso ativa com 2+ vendas reais na mesma faixa de LD.</div>
+        <div class="sec-actions">
+          <button class="btn-primary" id="btn-inv-new" type="button">+ Adicionar Conta</button>
+          <button class="pill" id="btn-inv-reload" type="button">Atualizar</button>
+        </div>
+      </div>
+      <div id="inv-form" class="inv-form hidden">
+        <input type="hidden" id="inv-id" value="">
+        <input type="hidden" id="inv-anuncio-id" value="">
+        <div class="sec-head" style="margin-bottom:6px">
+          <strong id="inv-form-title" style="color:var(--mb-100)">Cadastrar / Editar Conta no Estoque</strong>
+          <button class="pill" id="btn-inv-cancel" type="button">Cancelar</button>
+        </div>
+        <div class="inv-form-grid">
+          <div class="inv-field"><label>Qtd LDs</label><input id="inv-qtd" type="number" min="2" max="50" placeholder="5"></div>
+          <div class="inv-field"><label>Servidor</label><select id="inv-srv"><option value="Global">Global</option><option value="Europa">Europa</option><option value="Ásia">Ásia</option></select></div>
+          <div class="inv-field" style="grid-column:span 2"><label>LDs / Descrição curta</label><input id="inv-lds" type="text" placeholder="Ex.: Maximilian + Elenoa + Elena + Douman + Celia"></div>
+          <div class="inv-field"><label>Pago na conta (R$)</label><input id="inv-custo" type="number" step="0.01" placeholder="275"></div>
+          <div class="inv-field"><label>Taxa Mid (R$)</label><input id="inv-mid" type="number" step="0.01" value="0"></div>
+          <div class="inv-field"><label>Data compra</label><input id="inv-data" type="date"></div>
+          <div class="inv-field"><label>E-mail dedicado (@alezmail.com)</label><input id="inv-email" type="text" placeholder="conta@alezmail.com"></div>
+          <div class="inv-field"><label>PlayerAuctions (US$)</label><input id="inv-pa" type="number" step="0.01" placeholder="249"></div>
+          <div class="inv-field"><label>Eldorado (US$)</label><input id="inv-eld" type="number" step="0.01" placeholder="249"></div>
+          <div class="inv-field"><label>G2G (US$)</label><input id="inv-g2g" type="number" step="0.01" placeholder="249"></div>
+          <div class="inv-field"><label>Link Imgur</label><input id="inv-imgur" type="text" placeholder="https://imgur.com/a/..."></div>
+        </div>
+        <div class="inv-form-grid" style="grid-template-columns:1fr auto;align-items:end;margin-bottom:0">
+          <div class="inv-field"><label>Observações (sem senhas)</label><input id="inv-notas" type="text" placeholder="Ex.: Recusada proposta de US$ 100"></div>
+          <button class="btn-primary" id="btn-inv-save" type="button">Salvar no Estoque</button>
+        </div>
+      </div>
+      <div id="inv-sell-form" class="inv-form hidden">
+        <input type="hidden" id="inv-sell-id" value="">
+        <div class="sec-head" style="margin-bottom:6px">
+          <strong style="color:var(--green)">Registrar Venda Realizada — <span id="inv-sell-title"></span></strong>
+          <button class="pill" id="btn-sell-cancel" type="button">Cancelar</button>
+        </div>
+        <div class="inv-form-grid">
+          <div class="inv-field"><label>Plataforma</label><select id="inv-sell-plat"><option value="PlayerAuctions">PlayerAuctions (18%)</option><option value="Eldorado">Eldorado (10%)</option><option value="G2G">G2G (12%)</option><option value="EpicNPC">EpicNPC (5%)</option><option value="Direto">Direto (0%)</option></select></div>
+          <div class="inv-field"><label>Preço vendido (US$)</label><input id="inv-sell-usd" type="number" step="0.01" placeholder="129"></div>
+          <div class="inv-field"><label>Taxa (%)</label><input id="inv-sell-fee" type="number" step="0.1" value="18"></div>
+          <div class="inv-field"><label>Líquido recebido (R$, opcional)</label><input id="inv-sell-liq" type="number" step="0.01" placeholder="Auto se vazio"></div>
+        </div>
+        <div class="inv-form-grid" style="grid-template-columns:200px 1fr auto;align-items:end;margin-bottom:0">
+          <div class="inv-field"><label>Data da venda</label><input id="inv-sell-data" type="date"></div>
+          <div class="muted">Se deixar "Líquido (R$)" vazio, calcula automático usando o câmbio do dia + spread 0,97×.</div>
+          <button class="btn-primary" id="btn-sell-confirm" type="button">Confirmar Venda</button>
+        </div>
+      </div>
+      <div class="acc-wrap">
+        <table class="acc-table">
+          <colgroup>
+            <col style="width:94px"><col style="width:74px"><col style="width:24%"><col style="width:98px">
+            <col style="width:155px"><col style="width:130px"><col style="width:135px"><col style="width:128px">
+          </colgroup>
+          <thead>
+            <tr>
+              <th>Status</th><th>Srv / LDs</th><th>Conta / LDs</th><th class="num">Investido</th>
+              <th>Anúncios / Líq. Est.</th><th>Resultado Real</th><th>E-mail / Álbum</th><th>Ações</th>
+            </tr>
+          </thead>
+          <tbody id="inv-body"></tbody>
+        </table>
+      </div>
     </div>
   </section>
 
@@ -406,6 +497,10 @@ function renderHeader() {
   document.getElementById("tab-focus-cnt").textContent = String(k.focus_5_8);
   document.getElementById("tab-all-cnt").textContent = String(k.total);
   document.getElementById("tab-sold-cnt").textContent = String(k.vendidas ?? 0);
+  const invCnt = (DATA.inventory_summary && DATA.inventory_summary.em_estoque != null)
+    ? DATA.inventory_summary.em_estoque
+    : (DATA.inventory || []).filter(x => x.status === "estoque").length;
+  document.getElementById("tab-inv-cnt").textContent = String(invCnt);
 }
 
 function renderLdTable() {
@@ -525,8 +620,20 @@ function copyWppQuery(id, btn) {
 
 function setView(v, autoRender = true) {
   state.view = v;
+  const isInv = v === "inventory";
   document.querySelectorAll("#view-tabs .view-tab").forEach(b => b.classList.toggle("active", b.dataset.view === v));
   document.getElementById("recent-bar").classList.toggle("hidden", v !== "recent");
+  document.querySelector(".controls").classList.toggle("hidden", isInv);
+  document.getElementById("toggles").classList.toggle("hidden", isInv);
+  document.getElementById("acc-list-wrap").classList.toggle("hidden", isInv);
+  document.getElementById("btn-reset").classList.toggle("hidden", isInv);
+  document.getElementById("inventory-panel").classList.toggle("hidden", !isInv);
+
+  if (isInv) {
+    document.getElementById("view-heading").textContent = "Meu Estoque & ROI Real";
+    if (autoRender) renderInventory();
+    return;
+  }
   if (v === "recent") {
     state.sort = "recent";
     document.getElementById("sort").value = "recent";
@@ -669,6 +776,7 @@ function renderAccounts() {
       : `<button class="act-btn act-sold" type="button" onclick="event.stopPropagation();toggleSold(${a.id},'sold',this)" title="Marcar como vendida (preserva preço na base)">✅ Vendida</button>`;
     const zapBtn = zapUrl ? `<a class="act-btn act-zap" href="${esc(zapUrl)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="Chamar vendedor no WhatsApp">Zap</a>` : "";
     const copyBtn = isWpp ? `<button class="act-btn" type="button" onclick="event.stopPropagation();copyWppQuery(${a.id},this)" title="Copiar trecho para buscar na lupa do grupo">📋</button>` : "";
+    const invBtn = a.status !== "vendido" ? `<button class="act-btn" type="button" onclick="event.stopPropagation();prefillInventoryFromRadar(${a.id})" title="Cadastrar em Meu Estoque">💼</button>` : "";
     const openBtn = link ? `<a class="open-link" href="${esc(link)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Abrir</a>` : "";
     return `<tr>
       <td><span class="badge ${tierBadgeClass(a.alert_tier)}">${esc(a.status === "vendido" ? "✅ Vendida" : a.badge)}</span>${newTag}</td>
@@ -678,7 +786,7 @@ function renderAccounts() {
       <td>${renderVsCell(a)}</td>
       <td title="${esc(infoText)}"><div class="clamp muted" style="color:var(--text)">${esc(infoText)}</div></td>
       <td title="${esc(a.vendedores + ' | ' + a.origens)}"><div class="clamp"><strong>${esc(a.vendedores || "—")}</strong> <span class="muted">• ${esc(origShort)}</span></div></td>
-      <td><div style="font-size:11.5px;font-weight:600">${esc(tsShort)}${repostTag}</div><div class="muted">${esc(a.vendido_motivo || a.data_post || "")}</div><div class="acts">${openBtn}${zapBtn}${copyBtn}${soldBtn}</div></td>
+      <td><div style="font-size:11.5px;font-weight:600">${esc(tsShort)}${repostTag}</div><div class="muted">${esc(a.vendido_motivo || a.data_post || "")}</div><div class="acts">${openBtn}${zapBtn}${copyBtn}${invBtn}${soldBtn}</div></td>
     </tr>`;
   }).join("") : '<tr><td colspan="8" class="empty">Nenhuma conta encontrada com os filtros atuais.</td></tr>';
 
@@ -763,6 +871,183 @@ renderHeader();
 renderLdTable();
 renderAccounts();
 renderQuarantine();
+
+const INV_FEES = { PlayerAuctions: 18, Eldorado: 10, G2G: 12, EpicNPC: 5, Direto: 0 };
+const fmtUSD = v => v == null ? "—" : "US$ " + Number(v).toLocaleString("pt-BR", { maximumFractionDigits: 0 });
+const normNormUrl = u => {
+  const s = String(u || "").trim();
+  if (!s) return "";
+  if (s.startsWith("//")) return "https:" + s;
+  if (!s.startsWith("http://") && !s.startsWith("https://") && s.includes(".")) return "https://" + s;
+  return safeUrl(s);
+};
+
+function renderInventory() {
+  const items = DATA.inventory || [];
+  const s = DATA.inventory_summary || {};
+  document.getElementById("shown-count").textContent = `${items.length} conta(s)`;
+  document.getElementById("inv-kpis").innerHTML = [
+    `<div class="inv-card"><div class="lbl">Em Estoque</div><div class="val" style="color:var(--mb-100)">${fmtBRL(s.investido_estoque_brl || 0)}</div><div class="sub-l">${s.em_estoque || 0} conta(s) ativa(s)</div></div>`,
+    `<div class="inv-card"><div class="lbl">Listado PA / Eldorado</div><div class="val" style="color:var(--gold)">${fmtUSD(s.listado_pa_usd || 0)}</div><div class="sub-l">Líq. est.: ${fmtBRL(s.est_liquido_pa_brl || 0)} (PA) • ${fmtBRL(s.est_liquido_eld_brl || 0)} (Eld.)</div></div>`,
+    `<div class="inv-card"><div class="lbl">Lucro Realizado</div><div class="val" style="color:var(--green)">${fmtBRL(s.lucro_realizado_brl || 0)}</div><div class="sub-l">${s.vendidas || 0} vendida(s)${s.roi_real_medio_pct != null ? " • ROI " + s.roi_real_medio_pct + "%" : ""}</div></div>`,
+    `<div class="inv-card"><div class="lbl">Giro &amp; Calibração</div><div class="val">${s.giro_medio_dias != null ? s.giro_medio_dias + " dias" : "—"}</div><div class="sub-l">${(s.calibracao_por_ld && s.calibracao_por_ld.length) ? s.calibracao_por_ld.map(c => c.qtd_lds + "LD: US$" + c.floor_usd + "-" + c.ceil_usd).join(", ") : "Calibra c/ 2+ vendas/LD"}</div></div>`
+  ].join("");
+
+  document.getElementById("inv-body").innerHTML = items.length ? items.map(it => {
+    const isSold = it.status === "vendida";
+    const stBadge = isSold ? '<span class="badge b-target">✅ Vendida</span>' : '<span class="badge b-focus">📦 Estoque</span>';
+    const giro = it.dias_giro != null ? `<div class="muted">${it.dias_giro} dia(s)</div>` : "";
+    const platLines = [
+      it.preco_pa_usd != null ? `PA ${fmtUSD(it.preco_pa_usd)} <span class="muted">(+${it.est_pa_roi_pct ?? 0}%)</span>` : "",
+      it.preco_eldorado_usd != null ? `Eld ${fmtUSD(it.preco_eldorado_usd)} <span class="muted">(+${it.est_eld_roi_pct ?? 0}%)</span>` : "",
+      it.preco_g2g_usd != null ? `G2G ${fmtUSD(it.preco_g2g_usd)}` : ""
+    ].filter(Boolean).join("<br>") || '<span class="muted">—</span>';
+    const resReal = isSold
+      ? `<strong style="color:${(it.lucro_real_brl ?? 0) >= 0 ? "var(--green)" : "var(--rose)"}">${fmtBRL(it.lucro_real_brl)}</strong><div class="muted">${esc(it.plataforma_venda)} • ${fmtUSD(it.preco_venda_usd)} (${it.roi_real_pct ?? 0}%)</div>`
+      : (it.est_eld_profit_brl != null ? `<span class="muted">Est. Eld: ${fmtBRL(it.est_eld_profit_brl)}</span>` : '<span class="muted">Aguardando venda</span>');
+    const imgUrl = normNormUrl(it.imgur_url);
+    const emailHtml = it.email_dedicado
+      ? `<div style="font-size:11px;word-break:break-all">${esc(it.email_dedicado)}</div><button class="act-btn" type="button" data-copy="${esc(it.email_dedicado)}" onclick="copyText(this.dataset.copy,this)">📋 E-mail</button>`
+      : '<span class="muted">—</span>';
+    const imgBtn = imgUrl ? `<a class="open-link" href="${esc(imgUrl)}" target="_blank" rel="noopener">Imgur</a>` : "";
+    const sellBtn = isSold ? "" : `<button class="act-btn act-sold" type="button" onclick="openSellForm(${it.id})">💵 Vender</button>`;
+    return `<tr>
+      <td>${stBadge}${giro}</td>
+      <td><strong>${esc(it.servidor)}</strong><div class="muted">${it.qtd_lds || "?"} LDs${it.tem_lucifer ? " • Lúcifer" : ""}</div></td>
+      <td><div class="clamp"><strong>${esc(it.lds_texto || it.titulo)}</strong></div>${it.notas ? `<div class="sub-note">${esc(it.notas)}</div>` : ""}</td>
+      <td class="num"><strong>${fmtBRL(it.custo_total_brl)}</strong><div class="muted">Pago ${fmtBRL(it.custo_compra_brl)}${it.custo_mid_brl ? " + mid " + fmtBRL(it.custo_mid_brl) : ""}</div></td>
+      <td style="font-size:11.5px;line-height:1.35">${platLines}</td>
+      <td>${resReal}</td>
+      <td>${emailHtml}<div>${imgBtn}</div></td>
+      <td><div class="acts"><button class="act-btn" type="button" onclick="openInvForm(${it.id})">✏️</button>${sellBtn}<button class="act-btn" type="button" onclick="deleteInv(${it.id})">🗑️</button></div></td>
+    </tr>`;
+  }).join("") : '<tr><td colspan="8" class="empty">Nenhuma conta cadastrada no Meu Estoque ainda.</td></tr>';
+}
+
+function copyText(txt, btn) {
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).catch(() => {});
+  if (btn) { const o = btn.textContent; btn.textContent = "Copiado!"; setTimeout(() => { btn.textContent = o; }, 1200); }
+}
+
+function openInvForm(id = null, preset = null) {
+  document.getElementById("inv-sell-form").classList.add("hidden");
+  const item = id ? (DATA.inventory || []).find(x => x.id === id) : null;
+  const src = item || preset || {};
+  document.getElementById("inv-id").value = item ? String(item.id) : "";
+  document.getElementById("inv-anuncio-id").value = src.anuncio_id || "";
+  document.getElementById("inv-form-title").textContent = item ? "Editar Conta #" + item.id : "Adicionar Conta ao Meu Estoque";
+  document.getElementById("inv-qtd").value = src.qtd_lds ?? "";
+  document.getElementById("inv-srv").value = src.servidor && ["Global","Europa","Ásia"].includes(src.servidor) ? src.servidor : "Global";
+  document.getElementById("inv-lds").value = src.lds_texto || src.titulo || "";
+  document.getElementById("inv-custo").value = src.custo_compra_brl ?? "";
+  document.getElementById("inv-mid").value = src.custo_mid_brl ?? 0;
+  document.getElementById("inv-data").value = src.data_compra || new Date().toISOString().slice(0, 10);
+  document.getElementById("inv-email").value = src.email_dedicado || "";
+  document.getElementById("inv-pa").value = src.preco_pa_usd ?? "";
+  document.getElementById("inv-eld").value = src.preco_eldorado_usd ?? "";
+  document.getElementById("inv-g2g").value = src.preco_g2g_usd ?? "";
+  document.getElementById("inv-imgur").value = src.imgur_url || "";
+  document.getElementById("inv-notas").value = src.notas || "";
+  document.getElementById("inv-form").classList.remove("hidden");
+}
+
+function prefillInventoryFromRadar(aid) {
+  const a = DATA.accounts.find(x => x.id === aid);
+  if (!a) return;
+  setView("inventory", true);
+  openInvForm(null, {
+    anuncio_id: a.id,
+    qtd_lds: a.qtd_lds,
+    servidor: a.srv_norm,
+    lds_texto: a.lds_texto,
+    custo_compra_brl: a.preco_brl || "",
+    custo_mid_brl: a.g2g_mid_fee || 0
+  });
+}
+
+function openSellForm(id) {
+  const it = (DATA.inventory || []).find(x => x.id === id);
+  if (!it) return;
+  document.getElementById("inv-form").classList.add("hidden");
+  document.getElementById("inv-sell-id").value = String(id);
+  document.getElementById("inv-sell-title").textContent = it.lds_texto || it.titulo || ("Conta #" + id);
+  document.getElementById("inv-sell-plat").value = "PlayerAuctions";
+  document.getElementById("inv-sell-fee").value = "18";
+  document.getElementById("inv-sell-usd").value = it.preco_pa_usd ?? it.preco_eldorado_usd ?? "";
+  document.getElementById("inv-sell-liq").value = "";
+  document.getElementById("inv-sell-data").value = new Date().toISOString().slice(0, 10);
+  document.getElementById("inv-sell-form").classList.remove("hidden");
+}
+
+async function apiInventory(ep, method = "POST", body = null) {
+  if (location.protocol === "file:") {
+    alert("Abra o painel pelo servidor do notebook (http://192.168.15.49:8080/radar_sw.html) para salvar no banco.");
+    return null;
+  }
+  const opts = { method, headers: { "Content-Type": "application/json" } };
+  if (body != null) opts.body = JSON.stringify(body);
+  const resp = await fetch(ep, opts);
+  const res = await resp.json();
+  if (!resp.ok || !res.ok) throw new Error(res.error || "Erro HTTP");
+  if (res.items) DATA.inventory = res.items;
+  if (res.summary) DATA.inventory_summary = res.summary;
+  renderHeader();
+  renderInventory();
+  return res;
+}
+
+document.getElementById("btn-inv-new").onclick = () => openInvForm(null);
+document.getElementById("btn-inv-cancel").onclick = () => document.getElementById("inv-form").classList.add("hidden");
+document.getElementById("btn-sell-cancel").onclick = () => document.getElementById("inv-sell-form").classList.add("hidden");
+document.getElementById("inv-sell-plat").onchange = e => {
+  document.getElementById("inv-sell-fee").value = String(INV_FEES[e.target.value] ?? 10);
+};
+document.getElementById("btn-inv-reload").onclick = async () => {
+  try { await apiInventory("/api/inventory", "GET", null); } catch (e) { alert("Erro ao atualizar: " + e.message); }
+};
+document.getElementById("btn-inv-save").onclick = async () => {
+  const numOrNull = id => { const v = document.getElementById(id).value.trim(); return v ? Number(v) : null; };
+  const payload = {
+    id: numOrNull("inv-id"),
+    anuncio_id: numOrNull("inv-anuncio-id"),
+    qtd_lds: numOrNull("inv-qtd"),
+    servidor: document.getElementById("inv-srv").value,
+    lds_texto: document.getElementById("inv-lds").value.trim(),
+    custo_compra_brl: numOrNull("inv-custo") || 0,
+    custo_mid_brl: numOrNull("inv-mid") || 0,
+    data_compra: document.getElementById("inv-data").value,
+    email_dedicado: document.getElementById("inv-email").value.trim(),
+    preco_pa_usd: numOrNull("inv-pa"),
+    preco_eldorado_usd: numOrNull("inv-eld"),
+    preco_g2g_usd: numOrNull("inv-g2g"),
+    imgur_url: document.getElementById("inv-imgur").value.trim(),
+    notas: document.getElementById("inv-notas").value.trim()
+  };
+  try {
+    await apiInventory("/api/inventory/save", "POST", payload);
+    document.getElementById("inv-form").classList.add("hidden");
+  } catch (e) { alert("Falha ao salvar: " + e.message); }
+};
+document.getElementById("btn-sell-confirm").onclick = async () => {
+  const vUsd = Number(document.getElementById("inv-sell-usd").value || 0);
+  if (!vUsd || vUsd <= 0) { alert("Informe o preço vendido em US$."); return; }
+  const liqRaw = document.getElementById("inv-sell-liq").value.trim();
+  try {
+    await apiInventory("/api/inventory/sell", "POST", {
+      id: Number(document.getElementById("inv-sell-id").value),
+      plataforma: document.getElementById("inv-sell-plat").value,
+      preco_venda_usd: vUsd,
+      taxa_pct: Number(document.getElementById("inv-sell-fee").value || 0),
+      liquido_brl: liqRaw ? Number(liqRaw) : null,
+      data_venda: document.getElementById("inv-sell-data").value
+    });
+    document.getElementById("inv-sell-form").classList.add("hidden");
+  } catch (e) { alert("Falha ao registrar venda: " + e.message); }
+};
+async function deleteInv(id) {
+  if (!confirm("Remover esta conta do Meu Estoque?")) return;
+  try { await apiInventory("/api/inventory/delete", "POST", { id }); } catch (e) { alert("Falha ao remover: " + e.message); }
+}
 </script>
 </body>
 </html>
@@ -778,6 +1063,7 @@ def build_dashboard_payload(conn) -> dict:
     """Monta os dados estruturados do painel a partir do banco SQLite."""
     market = sw_db.compute_market_detailed(conn)
     fx_rates = sw_db.get_fx_rates(conn)
+    floor_overrides = sw_db.get_calibrated_floor_overrides(conn)
     eval_details = market["eval_details"]
     rows = conn.execute("SELECT * FROM anuncios WHERE status IN ('ativo', 'vendido') ORDER BY id DESC").fetchall()
 
@@ -806,7 +1092,7 @@ def build_dashboard_payload(conn) -> dict:
         added_hours_ago = round(max(0.0, (now_dt - added_dt).total_seconds() / 3600.0), 2) if added_dt != datetime.min else None
         last_seen_hours_ago = round(max(0.0, (now_dt - last_dt).total_seconds() / 3600.0), 2) if last_dt != datetime.min else added_hours_ago
 
-        g2g = sw_db.estimate_resale_margin(d, fx_rates=fx_rates)
+        g2g = sw_db.estimate_resale_margin(d, fx_rates=fx_rates, floor_overrides=floor_overrides)
         if is_sold:
             sold_cnt += 1
         else:
@@ -900,6 +1186,8 @@ def build_dashboard_payload(conn) -> dict:
         "ld_table_latam": market["ld_table_latam"],
         "accounts": accounts,
         "quarantine": sw_db.list_quarentena(conn, limit=30),
+        "inventory": sw_db.list_inventory(conn, fx_rates=fx_rates),
+        "inventory_summary": sw_db.compute_inventory_summary(conn, fx_rates=fx_rates),
     }
 
 

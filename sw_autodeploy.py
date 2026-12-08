@@ -196,14 +196,14 @@ def _run_one_shot_cleanup(repo_dir: Path) -> dict:
     if not db_path.exists():
         return {"skipped": True, "total_changed": 0}
     code = (
-        "import json, sw_db; "
-        "c = sw_db.get_connection(sw_db.DEFAULT_DB); "
+        "from pathlib import Path; import json, sys, sw_db; "
+        "c = sw_db.get_connection(Path(sys.argv[1])); "
         "r = sw_db.cleanup_legacy_bad_rows(c); "
         "c.close(); "
         "print(json.dumps(r))"
     )
     res = subprocess.run(
-        [sys.executable, "-c", code],
+        [sys.executable, "-c", code, str(db_path)],
         cwd=str(repo_dir),
         capture_output=True,
         text=True,

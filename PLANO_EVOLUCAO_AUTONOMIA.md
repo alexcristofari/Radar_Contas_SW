@@ -12,7 +12,7 @@ Este roadmap orienta a evolução contínua do **Radar de Contas SW** com foco e
 | **Pacote 2 — Inteligência & Captura** | Links diretos clicáveis no Facebook (`100%` via `set=pcb/gm` + hover), Margem G2G calibrada (Servidor + Lúcifer/Tier S + Swift 225+), Multi-grupos BR + LATAM (`fb_groups.json`) + moedas ES/USD | ✅ **Concluído em produção** |
 | **Upgrade Extra — Latência & Multi-Contas** | **WhatsApp Modo Ao Vivo (`sw_wpp_live.py`, ~35s)**, **Divisor universal multi-contas em 3 camadas (`sw_parser.py`)**, fim do grude de rajadas no WPP, re-alerta `♻️ Repost` e toggle **Inéditas / Reposts** no HTML | ✅ **Concluído em produção** |
 | **Pacote 2.5 — Motor de ROI & Filtros HTML** | Calibração com **mid na compra + spread saque (`0,8536×`) + estágio**, faixas `2 LD Lúcifer / 3 LD / 9+ LD`, trava anti-ruído e aba/filtros **💰 Melhor ROI** no `radar_sw.html` | ✅ **Concluído (pronto p/ deploy no note)** |
-| **Pacote 3 — Quarentena & ROI Real** | Alerta de "quase-perdidos" na Quarentena (`5+ LDs` / `Lúcifer`) + Aba **"Meu Estoque / ROI Real"** + calibração pelos preços reais de revenda | 🔜 **Próximo** |
+| **Pacote 3 — Quarentena & ROI Real** | **Aba "Meu Estoque & ROI Real" (`meu_estoque` + `/api/inventory/*` + calibração por vendas reais)** ✅ **Concluído**; Alerta de "quase-perdidos" na Quarentena (`5+ LDs` / `Lúcifer`) + filtro de revendedores 🔜 **Próximo** |
 | **Pacote 4 — Escala, Mobilidade & Deploy** | Auto-Deploy GitOps no notebook (`sw_autodeploy.py` + `Ativar_AutoDeploy.bat` + `POST /api/deploy`) ✅ **Concluído**; Tailscale (4G), grupos LATAM privados (`24k`), auditoria semanal da Quarentena e pisos G2G 📋 **Planejado** |
 
 ---
@@ -45,6 +45,7 @@ flowchart LR
 - [x] **Motor de ROI Realista & Aba `💰 Melhor ROI` (`sw_db.py` + `sw_html.py`):** estima lucro líquido descontando taxa G2G + spread de saque (`0,8536×`) e taxa estimada de mid quando não incluso, ajusta por estágio (`Starter/Mid/Endgame`), cobre `2 LD Lúcifer`, `3 LD` e `9+ LDs`, aplica trava anti-ruído e entrega aba dedicada + ordenações/filtros de ROI no `radar_sw.html`.
 - [x] **Precisão Cirúrgica, Vendidas 1-Clique, Só Brasil + Base LATAM e Gatilhos ≤ R$ 1.000:** bloqueia `Vio +202` como preço, bloqueia `20 LDs` pergaminhos e `186 6*` LATAM, limpa `lds_texto`, calibra alerta rígido `<= R$ 1.000`, implementa `✅ Vendida`/`↩ Reabrir` (`sw_web.py` + detecção diária de posts apagados no Facebook via `sw_watchdog.py`), botões `Zap`/`📋` e aba **`🌎 LATAM / Gringo`** separada para estudo.
 - [x] **GitOps Auto-Deploy Automático (`sw_autodeploy.py` + `Ativar_AutoDeploy.bat` + `POST /api/deploy`):** o notebook consulta `origin/main` a cada 5 min (`RadarSW_AutoDeploy`) ou sob demanda via HTTP (`POST /api/deploy`), aplica `git pull --ff-only`, valida todos os módulos com `py_compile` (fazendo `git reset --hard` automático se houver erro), executa limpeza legada one-shot (`cleanup_legacy_bad_rows`), re-exporta HTML/Excel, reinicia seletivamente `RadarSW_WhatsApp` / `RadarSW_Web` e reporta no Discord.
+- [x] **Aba `💼 Meu Estoque & ROI Real` + Auditoria de Produção (`sw_db.py` + `sw_web.py` + `sw_html.py` + `sw_parser.py`):** tabela SQLite `meu_estoque` (sem senhas), CRUD completo via `/api/inventory/*`, botão `💼` nas contas do Radar, estimativa automática por plataforma (`PlayerAuctions 18%`, `Eldorado 10%`, `G2G 12%`), registro de venda real + dias de giro + recalibração automática de piso (`>= 2` vendas/LD), calibração de `is_price_suspect` (preservando 4 LDs R\$ 90–130), filtro de compra `combro`/`como acc`/`procurando` no `sw_parser.py` e correção do subprocesso `cleanup_legacy_v2`.
 
 ---
 
@@ -54,9 +55,7 @@ flowchart LR
 1. **Auditoria do grupo `MERCADO SWBR` + Quarentena inteligente:**
    - Investigar ao vivo por que o grupo `MERCADO SWBR` frequentemente retorna `0 blocos` (confirmar se está parado ou se há mensagens encaminhadas/mídia ignoradas pelo filtro de data).
    - Destacar/notificar itens da **Quarentena** que mencionem **`5+ LDs`**, **`Lúcifer`** ou **`multi_conta_nao_dividida`** para nunca deixar uma joia morrer escondida no rodapé.
-2. **Aba "Meu Estoque / ROI Real" (no `radar_sw.html` + `sw_web.py`):**
-   - Permitir marcar contas como **`comprada`** (preço pago em R\$) e **`vendida`** (valor líquido recebido em USD/R\$).
-   - Calcular lucro líquido mensal, tempo médio de giro e **calibrar automaticamente `G2G_FLOOR_USD`** com base nas vendas reais do usuário.
+2. **Aba "Meu Estoque / ROI Real" (`radar_sw.html` + `sw_web.py`):** ✅ **Implementado (`meu_estoque` + `/api/inventory/*` + calibração por vendas reais).**
 3. **Filtro rápido de vendedores favoritos / revendedores (ex.: SOARA):**
    - Tag ou filtro dedicado para acompanhar revendedores recorrentes com alto volume de contas boas (`+55 75 8296-1323`, etc.) e comparar rapidamente o histórico de preços do mesmo vendedor.
 

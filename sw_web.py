@@ -36,6 +36,8 @@ def _read_status() -> dict:
         "wpp_last_scan": None,
         "fb_last_scan": None,
         "autodeploy_last_run": None,
+        "meu_estoque_ativas": 0,
+        "meu_estoque_vendidas": 0,
     }
     if DB_PATH.exists():
         try:
@@ -49,6 +51,9 @@ def _read_status() -> dict:
                     if cand == "anuncios":
                         info["total_vendidas"] = cur.execute("SELECT COUNT(*) FROM anuncios WHERE status='vendido'").fetchone()[0]
                     break
+            if "meu_estoque" in tables:
+                info["meu_estoque_ativas"] = cur.execute("SELECT COUNT(*) FROM meu_estoque WHERE status='estoque'").fetchone()[0]
+                info["meu_estoque_vendidas"] = cur.execute("SELECT COUNT(*) FROM meu_estoque WHERE status='vendida'").fetchone()[0]
             if "radar_meta" in tables:
                 cols = [r[1] for r in cur.execute("PRAGMA table_info(radar_meta)").fetchall()]
                 if len(cols) >= 2:
@@ -119,7 +124,15 @@ class RadarWebHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path.rstrip("/")
-        if path not in ("/api/mark-sold", "/api/reopen", "/api/deploy"):
+        allowed_posts = (
+            "/api/mark-sold",
+            "/api/reopen",
+            "/api/deploy",
+            "/api/inventory/save",
+            "/api/inventory/sell",
+            "/api/inventory/delete",
+        )
+        if path not in allowed_posts:
             self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
             return
         try:
@@ -140,11 +153,93 @@ class RadarWebHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.ACCEPTED, {"ok": True, "started": True, "trigger": "web"})
             return
 
+        if not DB_PATH.exists():
+            self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "db_missing"})
+            return
+
+        if path.startswith("/api/inventory/"):
+            conn = sw_db.get_connection(DB_PATH)
+            try:
+                fx = sw_db.get_fx_rates(conn)
+                if path == "/api/inventory/save":
+                    item = sw_db.upsert_inventory_item(conn, body, fx_rates=fx)
+                    sw_html.export_html(conn, HTML_PATH)
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "ok": True,
+                            "item": item,
+                            "items": sw_db.list_inventory(conn, fx_rates=fx),
+                            "summary": sw_db.compute_inventory_summary(conn, fx_rates=fx),
+                        },
+                    )
+                    return
+
+                try:
+                    iid = int(body.get("id") or 0)
+                except Exception:
+                    iid = 0
+                if iid <= 0:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_id"})
+                    return
+
+                if path == "/api/inventory/sell":
+                    p_usd = sw_db.to_num(body.get("preco_venda_usd"))
+                    if p_usd is None or float(p_usd) <= 0:
+                        self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_price_usd"})
+                        return
+                    plat = str(body.get("plataforma") or body.get("plataforma_venda") or "Eldorado")[:40]
+                    taxa = sw_db.to_num(body.get("taxa_pct"))
+                    liq = sw_db.to_num(body.get("liquido_brl"))
+                    d_venda = str(body.get("data_venda") or "")[:20]
+                    item = sw_db.mark_inventory_sold(
+                        conn,
+                        iid,
+                        plataforma=plat,
+                        preco_venda_usd=float(p_usd),
+                        taxa_pct=float(taxa) if taxa is not None else None,
+                        liquido_brl=float(liq) if liq is not None else None,
+                        data_venda=d_venda,
+                        fx_rates=fx,
+                    )
+                    if not item:
+                        self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found"})
+                        return
+                    sw_html.export_html(conn, HTML_PATH)
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "ok": True,
+                            "item": item,
+                            "items": sw_db.list_inventory(conn, fx_rates=fx),
+                            "summary": sw_db.compute_inventory_summary(conn, fx_rates=fx),
+                        },
+                    )
+                    return
+
+                # /api/inventory/delete
+                if not sw_db.delete_inventory_item(conn, iid):
+                    self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found"})
+                    return
+                sw_html.export_html(conn, HTML_PATH)
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "id": iid,
+                        "items": sw_db.list_inventory(conn, fx_rates=fx),
+                        "summary": sw_db.compute_inventory_summary(conn, fx_rates=fx),
+                    },
+                )
+                return
+            finally:
+                conn.close()
+
         try:
             aid = int(body.get("id") or 0)
         except Exception:
             aid = 0
-        if aid <= 0 or not DB_PATH.exists():
+        if aid <= 0:
             self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_id_or_db"})
             return
 
@@ -193,6 +288,25 @@ class RadarWebHandler(BaseHTTPRequestHandler):
         if path == "/status":
             payload = json.dumps(_read_status(), ensure_ascii=False, indent=2).encode("utf-8")
             self._send_bytes(payload, "application/json; charset=utf-8")
+            return
+
+        if path == "/api/inventory":
+            if not DB_PATH.exists():
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "db_missing"})
+                return
+            conn = sw_db.get_connection(DB_PATH)
+            try:
+                fx = sw_db.get_fx_rates(conn)
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "items": sw_db.list_inventory(conn, fx_rates=fx),
+                        "summary": sw_db.compute_inventory_summary(conn, fx_rates=fx),
+                    },
+                )
+            finally:
+                conn.close()
             return
 
         # Qualquer outro arquivo (.env, dados/, .py) fica bloqueado

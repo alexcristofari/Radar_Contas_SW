@@ -18,8 +18,9 @@ FX_TO_BRL = {
 }
 
 BUY_ONLY_RE = re.compile(
-    r"^[\*\s•_-]*(?:compro|procuro|busco|se\s+busca|wanted|wtb|lf\s+|looking\s+for|comprando\b|"
-    r"alguma\s+acc|algu[eé]m\s+(?:com\s+(?:acc|conta)|vendendo)|alguien\s+(?:vende|con\s+cuenta)|"
+    r"^[\*\s•_-]*(?:compro|combro\b|como\s+acc\b|procuro|busco|se\s+busca|wanted|wtb|lf\s+|looking\s+for|comprando\b|"
+    r"galera\s+estou\s+procurando|estou\s+procurando\s+conta|"
+    r"alguma\s+acc|algu[eé]m\s+(?:com\s+(?:acc|conta)|vendendo)|alguien\s+(?:vende|con\s+cuenta|que\s+tenga\s+(?:una\s+)?cuenta)|"
     r"cade\s|cad[eê]\s|c>\s+|vaga\s+dispon[ií]vel|vendid[ao]|sold\b|conta\s+\d+\s+vendida|\d+\s+fotos$|boa\s+noite|bom\s+dia|algu[eé]m\s+revendedor)",
     re.I,
 )
