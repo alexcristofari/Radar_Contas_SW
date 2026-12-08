@@ -726,16 +726,66 @@ def expire_stale_accounts(conn: sqlite3.Connection, stale_hours: int = 72) -> in
 
 
 def estimate_mid_fee_brl(price_brl: float, mid_incluso: bool) -> int:
-    """Estima taxa de middleman na compra em BRL quando o anúncio não inclui mid."""
+    """Estima taxa de middleman na compra em BRL: 10% do valor (mínimo R$ 15) quando não incluso."""
     if mid_incluso or price_brl <= 0:
         return 0
-    if price_brl <= 400:
-        return 25
-    if price_brl <= 1000:
-        return 40
-    if price_brl <= 2000:
-        return 60
-    return 80
+    return max(15, round(price_brl * 0.10))
+
+
+GOD_TIER_LUCIFER_MEGA = {
+    "Nephthys", "Zerath", "Maximillian", "Ragdoll", "Lora", "Tian Lang", "Giana",
+}
+GOD_TIER_LUCIFER_HIGH = {
+    "Nicki", "Veronica", "Asima", "Yeonhong", "Kovarci", "Velaska",
+    "Giselle", "Dark Stark", "Valantis", "Talisman", "Narsha", "Wedjat",
+}
+LUCIFER_COMBO_FLOOR_USD: dict[str, dict[int, tuple[int, int]]] = {
+    "mega": {2: (180, 320), 3: (240, 390), 4: (300, 460), 5: (350, 520)},
+    "high": {2: (90, 145), 3: (130, 210), 4: (180, 280)},
+}
+_COMBO_TEXT_ALIASES: list[tuple[re.Pattern, str]] = [
+    (re.compile(r"\bnephth?ys\b"), "Nephthys"),
+    (re.compile(r"\bzerath\b"), "Zerath"),
+    (re.compile(r"\bmaximill?ian\b"), "Maximillian"),
+    (re.compile(r"\bragdoll?\b"), "Ragdoll"),
+    (re.compile(r"\blora\b"), "Lora"),
+    (re.compile(r"\btian\s*lang\b"), "Tian Lang"),
+    (re.compile(r"\bgiana\b"), "Giana"),
+    (re.compile(r"\bnick[iy]\b"), "Nicki"),
+    (re.compile(r"\bveronica\b"), "Veronica"),
+    (re.compile(r"\basima\b"), "Asima"),
+    (re.compile(r"\byeonhong\b"), "Yeonhong"),
+    (re.compile(r"\bkovarci\b"), "Kovarci"),
+    (re.compile(r"\bvelaska\b|\bvaleska\b"), "Velaska"),
+    (re.compile(r"\bgiselle\b"), "Giselle"),
+    (re.compile(r"\bdark\s*stark\b|\bstark\s*dark\b"), "Dark Stark"),
+    (re.compile(r"\bvalantis\b"), "Valantis"),
+    (re.compile(r"\btalism[aã]n?\b"), "Talisman"),
+    (re.compile(r"\bnarsha\b"), "Narsha"),
+    (re.compile(r"\bwedjat\b"), "Wedjat"),
+]
+
+
+def detect_lucifer_combo(row: dict) -> tuple[str, list[str]]:
+    """Identifica combos God-Tier com Lúcifer ('mega', 'high' ou '') e lista os parceiros encontrados."""
+    canon = set(_parse_canon_lds(row.get("lds_canonicos")))
+    txt_norm = strip_accents(str(row.get("lds_texto") or "")).lower()
+    has_luci = bool(row.get("tem_lucifer")) or ("Lucifer" in canon) or bool(re.search(r"\bluci(?:fer)?\b", txt_norm))
+    if not has_luci:
+        return "", []
+
+    found = set(canon)
+    for pat, cname in _COMBO_TEXT_ALIASES:
+        if pat.search(txt_norm):
+            found.add(cname)
+
+    mega_hits = sorted(found & GOD_TIER_LUCIFER_MEGA)
+    if mega_hits:
+        return "mega", mega_hits
+    high_hits = sorted(found & GOD_TIER_LUCIFER_HIGH)
+    if high_hits:
+        return "high", high_hits
+    return "", []
 
 
 def g2g_floor_for_lds(qtd_lds: int | None, has_lucifer: bool = False) -> tuple[int, int] | None:
@@ -765,6 +815,18 @@ def estimate_resale_margin(
         return None
     if floor_overrides and qtd in floor_overrides:
         pair = floor_overrides[qtd]
+
+    combo_tier, combo_partners = detect_lucifer_combo(row)
+    combo_boosted = False
+    if combo_tier:
+        q_key = 5 if (combo_tier == "mega" and qtd >= 5) else qtd
+        combo_pair = LUCIFER_COMBO_FLOOR_USD.get(combo_tier, {}).get(q_key)
+        if combo_pair:
+            new_pair = (max(pair[0], combo_pair[0]), max(pair[1], combo_pair[1]))
+            if new_pair != pair:
+                pair = new_pair
+                combo_boosted = True
+
     usd_brl = float((fx_rates or DEFAULT_FX_TO_BRL).get("USD", USD_TO_BRL))
     ns = norm_server(row.get("servidor") or "")
     srv_factor = SERVER_RESALE_FACTOR.get(ns, 0.90)
@@ -779,7 +841,9 @@ def estimate_resale_margin(
 
     bonus = 1.0
     bonus_tags = []
-    if luci:
+    if combo_boosted and combo_partners:
+        bonus_tags.append(f"Combo God-Tier (Lúcifer+{combo_partners[0]})")
+    elif luci:
         bonus += 0.10 if qtd == 2 else 0.20
         bonus_tags.append("Lúcifer")
     q_s = to_int(row.get("qtd_tier_s")) or 0
@@ -864,6 +928,7 @@ def estimate_resale_margin(
             "price_suspect": price_suspect,
             "score": score,
             "short": short,
+            "combo_tier": combo_tier,
             "discord_txt": discord_txt,
         }
     return {
@@ -885,6 +950,7 @@ def estimate_resale_margin(
         "price_suspect": False,
         "score": "A combinar",
         "short": f"G2G ~US$ {floor_usd}–{ceil_usd}",
+        "combo_tier": combo_tier,
         "discord_txt": (
             f"Ref. ({adj_note}, {estagio_lbl}): **US$ {realistic_usd}** realista "
             f"(faixa US$ {floor_usd}–{ceil_usd} | ~{fmt_r(net_mid)} líq. @ US$ {usd_brl:.2f})"
@@ -1010,6 +1076,28 @@ def evaluate_alert(row: dict, is_bargain: bool = False) -> dict:
 
     # Com Lúcifer (teto R$ 1.000)
     if luci:
+        combo_tier, combo_partners = detect_lucifer_combo(row)
+        if combo_tier == "mega" and combo_partners:
+            p_tag = combo_partners[0].upper()
+            if (eff_lds == 2 and p_now <= 600) or (eff_lds == 3 and p_now <= 850) or (eff_lds >= 4 and p_now <= 1000):
+                return {
+                    "urgent": True,
+                    "mention": f"@everyone 👑🔥 COMBO GOD-TIER: LÚCIFER + {p_tag}!",
+                    "tier": "jackpot",
+                    "rank": 1,
+                }
+        elif combo_tier == "high":
+            if eff_lds == 2 and p_now <= 250:
+                return {
+                    "urgent": True,
+                    "mention": "@everyone 🔥 DUO LÚCIFER NO RANGE!",
+                    "tier": "duo_premium",
+                    "rank": 3,
+                }
+            if eff_lds == 3 and p_now <= 500:
+                mention = "@everyone 👑🔥 JACKPOT LÚCIFER + 2 LDs BAIXOU!" if is_drop else "@everyone 👑🔥 JACKPOT: LÚCIFER + 2 LDs!"
+                return {"urgent": True, "mention": mention, "tier": "jackpot", "rank": 1}
+
         if eff_lds == 2 and (p_now <= 150 or (has_two_s and p_now <= 250)):
             return {
                 "urgent": True,
