@@ -1,0 +1,329 @@
+/** Visão 1: Oportunidades (Tela inicial — ordenada por Mais Recentes, tabela enxuta de 5 colunas). */
+import { esc, fmtBRL, fmtUSD, relHours, safeUrl, shortOrigin, wppLink } from "../api.js";
+import { ico } from "../icons.js";
+
+const PRESETS = [
+  { id: "recent", lbl: "Mais Recentes" },
+  { id: "roi", lbl: "Melhor ROI" },
+  { id: "focus", lbl: "Foco 5–8+" },
+  { id: "targets", lbl: "Alvos ≤ R$ 1.000" },
+];
+
+const WINDOWS = [
+  { v: "all", lbl: "Todas" },
+  { v: "1", lbl: "1h" },
+  { v: "3", lbl: "3h" },
+  { v: "6", lbl: "6h" },
+  { v: "24", lbl: "24h" },
+  { v: "48", lbl: "48h" },
+];
+
+export function createOppState() {
+  return {
+    preset: "recent",
+    sort: "recent",
+    rmode: "added",
+    window: "all",
+    srv: "",
+    lds: "",
+    orig: "",
+    roi40: false,
+    profit250: false,
+    lucifer: false,
+    below: false,
+    showLatam: false,
+    popoverOpen: false,
+  };
+}
+
+function applyPreset(st, preset) {
+  st.preset = preset;
+  if (preset === "recent") st.sort = "recent";
+  else if (preset === "roi") st.sort = "roi_combo";
+  else if (preset === "focus") st.sort = "prio";
+  else if (preset === "targets") st.sort = "prio";
+}
+
+function filterAccounts(accounts, st, searchQuery) {
+  const q = (searchQuery || "").trim().toLowerCase();
+  return (accounts || []).filter(a => {
+    if ((a.status || "ativo") !== "ativo") return false;
+    if (!st.showLatam && st.orig !== "LATAM" && a.is_latam) return false;
+
+    if (st.preset === "roi" && (a.foreign || a.g2g_suspect || a.g2g_profit_mid == null || a.g2g_profit_mid <= 0)) return false;
+    if (st.preset === "focus" && (a.qtd_lds ?? -1) < 5) return false;
+    if (st.preset === "targets" && (!a.urgent || a.preco_brl == null || a.preco_brl > 1000)) return false;
+
+    if (st.window !== "all") {
+      const lim = Number(st.window);
+      const hrs = st.rmode === "seen" ? a.last_seen_hours_ago : a.added_hours_ago;
+      if (hrs == null || hrs > lim) return false;
+    }
+
+    if (st.srv && a.srv_norm !== st.srv) return false;
+    if (st.orig && !(a.origens || "").toLowerCase().includes(st.orig.toLowerCase())) return false;
+    if (st.lds) {
+      if (st.lds === "5+") { if ((a.qtd_lds ?? -1) < 5) return false; }
+      else if (st.lds === "8+") { if ((a.qtd_lds ?? -1) < 8) return false; }
+      else if (a.qtd_lds !== Number(st.lds)) return false;
+    }
+
+    if (st.roi40 && (a.foreign || a.g2g_suspect || a.g2g_roi_mid == null || a.g2g_roi_mid < 40 || (a.g2g_profit_mid ?? 0) < 120)) return false;
+    if (st.profit250 && (a.foreign || a.g2g_suspect || (a.g2g_profit_mid ?? 0) < 250)) return false;
+    if (st.lucifer && !a.tem_lucifer) return false;
+    if (st.below && (a.pct_vs_p50 == null || a.pct_vs_p50 >= 0)) return false;
+
+    if (q) {
+      const hay = `${a.lds_texto} ${a.lds_canon} ${a.vendedores} ${a.origens} ${a.pvp_extras} ${a.runas_speed} ${a.servidor}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function sortAccounts(list, st) {
+  const numOrInf = (v, desc = false) => (v == null ? (desc ? -1e12 : 1e12) : v);
+  const roiOk = a => !a.foreign && !a.g2g_suspect;
+  return list.slice().sort((a, b) => {
+    if (st.sort === "recent") {
+      if (st.rmode === "seen") return (b.last_seen_ts - a.last_seen_ts) || (b.id - a.id);
+      return (b.added_ts - a.added_ts) || (b.id - a.id);
+    }
+    if (st.sort === "roi_combo") {
+      const va = roiOk(a) && a.g2g_roi_rank_score != null;
+      const vb = roiOk(b) && b.g2g_roi_rank_score != null;
+      if (va !== vb) return va ? -1 : 1;
+      return numOrInf(b.g2g_roi_rank_score, true) - numOrInf(a.g2g_roi_rank_score, true);
+    }
+    if (st.sort === "roi_desc") {
+      const va = roiOk(a) && a.g2g_roi_mid != null;
+      const vb = roiOk(b) && b.g2g_roi_mid != null;
+      if (va !== vb) return va ? -1 : 1;
+      return numOrInf(b.g2g_roi_mid, true) - numOrInf(a.g2g_roi_mid, true);
+    }
+    if (st.sort === "profit_desc") {
+      return numOrInf(b.g2g_profit_mid, true) - numOrInf(a.g2g_profit_mid, true);
+    }
+    if (st.sort === "price_asc") {
+      return (a.foreign - b.foreign) || numOrInf(a.preco_brl) - numOrInf(b.preco_brl);
+    }
+    return a.rank - b.rank || numOrInf(a.pct_vs_p50) - numOrInf(b.pct_vs_p50) || numOrInf(a.preco_brl) - numOrInf(b.preco_brl);
+  });
+}
+
+function renderStatusTags(a) {
+  const tags = [];
+  const ldLbl = a.qtd_lds != null ? `${a.qtd_lds} LD${a.qtd_lds === 1 ? "" : "s"}` : "LDs";
+  tags.push(`<span class="tag ${a.tem_lucifer ? "tag-gold" : ""}">${ldLbl}${a.tier_max ? " • " + esc(a.tier_max) : ""}</span>`);
+  tags.push(`<span class="tag">${esc(a.srv_norm)}</span>`);
+  if (a.alert_tier === "jackpot") tags.push('<span class="tag tag-gold">Jackpot</span>');
+  else if (a.alert_tier === "focus_5_8") tags.push('<span class="tag tag-accent">Foco 5–8+</span>');
+  else if (a.alert_tier === "duo_premium") tags.push('<span class="tag tag-accent">Duo Lúcifer</span>');
+  else if (a.urgent) tags.push('<span class="tag tag-profit">Alvo</span>');
+  if (a.swift_max && a.swift_max >= 225) tags.push(`<span class="tag tag-info">Swift ${a.swift_max}</span>`);
+  if (a.added_hours_ago != null && a.added_hours_ago <= 6) tags.push('<span class="tag tag-profit">Nova</span>');
+  if (a.is_latam) tags.push('<span class="tag">LATAM</span>');
+  return tags.join("");
+}
+
+function renderRoiCell(a) {
+  if (a.foreign) return `<span class="muted">${esc(a.obs_preco || "USD/Gringo")}</span>`;
+  if (a.g2g_suspect) return `<span class="roi-main roi-warn">Conferir preço</span><div class="price-sub">Valor fora da faixa</div>`;
+  if (a.g2g_profit_mid == null) return `<span class="muted">${esc(a.g2g_short || a.vs_mercado || "—")}</span>`;
+  const cls = a.g2g_profit_mid >= 250 && (a.g2g_roi_mid ?? 0) >= 40 ? "roi-pos" : a.g2g_profit_mid >= 80 ? "roi-mid" : "muted";
+  const sign = a.g2g_profit_mid >= 0 ? "+" : "";
+  return `
+    <div class="roi-main num ${cls}">${sign}${fmtBRL(a.g2g_profit_mid)} <span style="font-weight:500">(${a.g2g_roi_mid ?? 0}%)</span></div>
+    <div class="price-sub num">${a.g2g_usd_mid ? `Est. ${fmtUSD(a.g2g_usd_mid)} G2G` : ""}${a.pct_vs_p50 != null ? ` • ${a.pct_vs_p50 > 0 ? "+" : ""}${Math.round(a.pct_vs_p50)}% P50` : ""}</div>
+  `;
+}
+
+export function renderOpportunities(root, payload, st, searchQuery, handlers) {
+  const k = payload.kpis || {};
+  const inv = payload.inventory_summary || {};
+  const activeBR = (payload.accounts || []).filter(a => (a.status || "ativo") === "ativo" && !a.is_latam);
+  const news6h = activeBR.filter(a => a.added_hours_ago != null && a.added_hours_ago <= 6).length;
+
+  const filtered = sortAccounts(filterAccounts(payload.accounts, st, searchQuery), st);
+  const advCount = [st.srv, st.lds, st.orig, st.roi40, st.profit250, st.lucifer, st.below, st.showLatam].filter(Boolean).length;
+
+  root.innerHTML = `
+    <div class="view-head">
+      <div>
+        <h1 class="view-title">Oportunidades</h1>
+        <p class="view-sub">${filtered.length} conta(s) exibida(s) • Clique na linha para abrir histórico, simulador e gerador de anúncio</p>
+      </div>
+      <div class="toolbar-group">
+        <select id="opp-sort" class="pill" style="border-radius:8px;padding:0 10px" aria-label="Ordenação">
+          <option value="recent" ${st.sort === "recent" ? "selected" : ""}>Ordem: Mais Recentes</option>
+          <option value="roi_combo" ${st.sort === "roi_combo" ? "selected" : ""}>Ordem: Melhor ROI + Lucro</option>
+          <option value="roi_desc" ${st.sort === "roi_desc" ? "selected" : ""}>Ordem: Maior ROI (%)</option>
+          <option value="profit_desc" ${st.sort === "profit_desc" ? "selected" : ""}>Ordem: Maior Lucro Est.</option>
+          <option value="prio" ${st.sort === "prio" ? "selected" : ""}>Ordem: Prioridade</option>
+          <option value="price_asc" ${st.sort === "price_asc" ? "selected" : ""}>Ordem: Menor Preço</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="stat-strip">
+      <div class="stat-card">
+        <div class="stat-label">Descobertas recentes (6h / 24h)</div>
+        <div class="stat-value" style="color:var(--sem-profit)">${news6h} <span class="muted" style="font-size:13px;font-weight:500">/ ${k.added_24h ?? 0} em 24h</span></div>
+        <div class="stat-note">${k.total ?? 0} ativas monitoradas (&le; 72h)</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Alvos no Orçamento (&le; R$ 1.000)</div>
+        <div class="stat-value" style="color:var(--sem-gold)">${k.urgent ?? 0} <span class="muted" style="font-size:13px;font-weight:500">• ${k.roi_hot ?? 0} ROI &ge; 40%</span></div>
+        <div class="stat-note">${k.focus_5_8 ?? 0} contas no foco 5–8+ LDs</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Meu Estoque Ativo</div>
+        <div class="stat-value">${inv.em_estoque ?? 0} <span class="muted" style="font-size:13px;font-weight:500">conta(s)</span></div>
+        <div class="stat-note">Capital investido: ${fmtBRL(inv.investido_estoque_brl || 0)}</div>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <div class="toolbar-group">
+        ${PRESETS.map(p => `<button class="pill preset ${st.preset === p.id ? "active" : ""}" data-preset="${p.id}" type="button">${esc(p.lbl)}</button>`).join("")}
+        <span class="sep-v"></span>
+        ${WINDOWS.map(w => `<button class="pill ${st.window === w.v ? "active" : ""}" data-win="${w.v}" type="button">${esc(w.lbl)}</button>`).join("")}
+      </div>
+      <div class="toolbar-group">
+        <button class="pill ${st.rmode === "added" ? "active" : ""}" data-rmode="added" type="button">Descobertas</button>
+        <button class="pill ${st.rmode === "seen" ? "active" : ""}" data-rmode="seen" type="button">Reposts</button>
+        <button class="btn btn-sm ${advCount ? "btn-primary" : ""}" id="btn-adv-filters" type="button">${ico("sliders", 14)} Filtros${advCount ? ` (${advCount})` : ""}</button>
+      </div>
+
+      <div class="filter-popover ${st.popoverOpen ? "" : "hidden"}" id="opp-popover">
+        <div class="popover-grid">
+          <div class="field">
+            <label>Servidor</label>
+            <select id="pf-srv">
+              <option value="">Todos</option>
+              <option value="Global" ${st.srv === "Global" ? "selected" : ""}>Global</option>
+              <option value="Europa" ${st.srv === "Europa" ? "selected" : ""}>Europa</option>
+              <option value="Ásia" ${st.srv === "Ásia" ? "selected" : ""}>Ásia</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Qtd LDs</label>
+            <select id="pf-lds">
+              <option value="">Todas</option>
+              <option value="5+" ${st.lds === "5+" ? "selected" : ""}>5+ LDs</option>
+              <option value="2" ${st.lds === "2" ? "selected" : ""}>2 LDs (Lúcifer)</option>
+              <option value="3" ${st.lds === "3" ? "selected" : ""}>3 LDs</option>
+              <option value="4" ${st.lds === "4" ? "selected" : ""}>4 LDs</option>
+              <option value="5" ${st.lds === "5" ? "selected" : ""}>5 LDs</option>
+              <option value="6" ${st.lds === "6" ? "selected" : ""}>6 LDs</option>
+              <option value="7" ${st.lds === "7" ? "selected" : ""}>7 LDs</option>
+              <option value="8+" ${st.lds === "8+" ? "selected" : ""}>8+ LDs</option>
+            </select>
+          </div>
+          <div class="field" style="grid-column:span 2">
+            <label>Origem</label>
+            <select id="pf-orig">
+              <option value="">Todas (BR padrão)</option>
+              <option value="WhatsApp" ${st.orig === "WhatsApp" ? "selected" : ""}>WhatsApp</option>
+              <option value="Facebook" ${st.orig === "Facebook" ? "selected" : ""}>Facebook</option>
+              <option value="LATAM" ${st.orig === "LATAM" ? "selected" : ""}>Facebook LATAM</option>
+            </select>
+          </div>
+        </div>
+        <div class="popover-toggles">
+          <button class="pill ${st.roi40 ? "active" : ""}" data-pt="roi40" type="button">ROI &ge; 40%</button>
+          <button class="pill ${st.profit250 ? "active" : ""}" data-pt="profit250" type="button">Lucro &ge; R$ 250</button>
+          <button class="pill ${st.lucifer ? "active" : ""}" data-pt="lucifer" type="button">Com Lúcifer</button>
+          <button class="pill ${st.below ? "active" : ""}" data-pt="below" type="button">Abaixo P50</button>
+          <button class="pill ${st.showLatam ? "active" : ""}" data-pt="showLatam" type="button">Mostrar LATAM/Gringo</button>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <button class="btn btn-sm" id="btn-pf-reset" type="button">Limpar tudo</button>
+          <button class="btn btn-sm btn-primary" id="btn-pf-close" type="button">Aplicar</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="surface-panel">
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Conta &amp; LDs</th>
+              <th class="num">Preço BR</th>
+              <th>Lucro &amp; ROI Est.</th>
+              <th class="hide-sm">Quando &amp; Fonte</th>
+              <th class="num hide-mobile-act">Ação</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${filtered.length ? filtered.map(a => {
+              const zap = wppLink(a);
+              const link = safeUrl(a.link);
+              const hrs = st.rmode === "seen" ? a.last_seen_hours_ago : a.added_hours_ago;
+              const priceMain = a.foreign ? esc(a.obs_preco || "USD/Gringo") : fmtBRL(a.preco_brl);
+              const priceSub = !a.foreign && a.r_por_ld != null ? `${fmtBRL(a.r_por_ld)}/LD` : (a.obs_preco && !a.is_latam ? esc(a.obs_preco) : "");
+              return `
+                <tr class="clickable" data-aid="${a.id}">
+                  <td>
+                    <div class="meta-row">${renderStatusTags(a)}</div>
+                    <div class="ld-line">${esc(a.lds_texto || "—")}</div>
+                  </td>
+                  <td class="num">
+                    <div class="price-main">${priceMain}</div>
+                    ${priceSub ? `<div class="price-sub">${priceSub}</div>` : ""}
+                  </td>
+                  <td>${renderRoiCell(a)}</td>
+                  <td class="hide-sm">
+                    <div style="font-size:12.5px;font-weight:500">${relHours(hrs)}${st.rmode === "seen" && a.vezes_visto > 1 ? ` <span class="muted">(${a.vezes_visto}×)</span>` : ""}</div>
+                    <div class="price-sub">${esc(shortOrigin(a.origens || "—"))} • ${esc((a.vendedores || "").slice(0, 22))}</div>
+                  </td>
+                  <td class="num hide-mobile-act">
+                    <div class="row-actions" onclick="event.stopPropagation()">
+                      ${zap ? `<a class="btn btn-sm btn-profit" href="${esc(zap)}" target="_blank" rel="noopener">${ico("message", 13)} Zap</a>` : ""}
+                      ${!zap && link ? `<a class="btn btn-sm" href="${esc(link)}" target="_blank" rel="noopener">${ico("external", 13)} Abrir</a>` : ""}
+                      ${zap && link ? `<a class="btn btn-icon btn-sm" href="${esc(link)}" target="_blank" rel="noopener" title="Abrir post">${ico("external", 13)}</a>` : ""}
+                    </div>
+                  </td>
+                </tr>
+              `;
+            }).join("") : `<tr><td colspan="5"><div class="empty-state">Nenhuma conta encontrada nessa janela/filtro. Tente ampliar o período ou limpar filtros avançados.</div></td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  root.querySelectorAll("tr[data-aid]").forEach(tr => {
+    tr.onclick = () => handlers.onOpenAccount(Number(tr.dataset.aid));
+  });
+  root.querySelectorAll("[data-preset]").forEach(b => {
+    b.onclick = () => { applyPreset(st, b.dataset.preset); handlers.rerender(); };
+  });
+  root.querySelectorAll("[data-win]").forEach(b => {
+    b.onclick = () => { st.window = b.dataset.win; handlers.rerender(); };
+  });
+  root.querySelectorAll("[data-rmode]").forEach(b => {
+    b.onclick = () => { st.rmode = b.dataset.rmode; handlers.rerender(); };
+  });
+  const sortSel = document.getElementById("opp-sort");
+  if (sortSel) sortSel.onchange = e => { st.sort = e.target.value; handlers.rerender(); };
+
+  const advBtn = document.getElementById("btn-adv-filters");
+  if (advBtn) advBtn.onclick = e => { e.stopPropagation(); st.popoverOpen = !st.popoverOpen; handlers.rerender(); };
+  const closePf = document.getElementById("btn-pf-close");
+  if (closePf) closePf.onclick = () => { st.popoverOpen = false; handlers.rerender(); };
+  const resetPf = document.getElementById("btn-pf-reset");
+  if (resetPf) resetPf.onclick = () => { Object.assign(st, createOppState()); handlers.rerender(); };
+
+  const srvSel = document.getElementById("pf-srv");
+  if (srvSel) srvSel.onchange = e => { st.srv = e.target.value; handlers.rerender(); };
+  const ldsSel = document.getElementById("pf-lds");
+  if (ldsSel) ldsSel.onchange = e => { st.lds = e.target.value; handlers.rerender(); };
+  const origSel = document.getElementById("pf-orig");
+  if (origSel) origSel.onchange = e => { st.orig = e.target.value; handlers.rerender(); };
+
+  root.querySelectorAll("[data-pt]").forEach(b => {
+    b.onclick = () => { st[b.dataset.pt] = !st[b.dataset.pt]; handlers.rerender(); };
+  });
+}

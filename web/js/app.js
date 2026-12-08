@@ -1,0 +1,183 @@
+/** Ponto de entrada do frontend modular (roteador, atalhos Ctrl+K, sidebar e auto-refresh 30s). */
+import { apiJson, esc, showToast } from "./api.js";
+import { ico } from "./icons.js";
+import { closeDrawer, initDrawer, openAccountDrawer, openAdGeneratorDrawer } from "./components/drawer.js";
+import { createOppState, renderOpportunities } from "./views/opportunities.js";
+import { renderInventoryView } from "./views/inventory.js";
+import { renderMarketView } from "./views/market.js";
+import { renderSystemView } from "./views/system.js";
+
+const appState = {
+  view: "opportunities",
+  search: "",
+  payload: null,
+  opp: createOppState(),
+  inv: { showForm: false, editId: null, sellId: null, preset: null },
+  market: { subTab: "ld", srvTab: "Global" },
+};
+
+function mountStaticIcons() {
+  document.getElementById("brand-icon").innerHTML = ico("bolt", 17);
+  document.getElementById("btn-collapse-sidebar").innerHTML = ico("sidebar", 15);
+  document.getElementById("btn-mobile-menu").innerHTML = ico("menu", 17);
+  document.getElementById("search-icon-slot").innerHTML = ico("search", 15);
+  document.getElementById("btn-refresh-now").innerHTML = `${ico("refresh", 14)} Atualizar`;
+  document.querySelectorAll("[data-ico]").forEach(el => {
+    el.innerHTML = ico(el.dataset.ico, 16);
+  });
+}
+
+function updateChrome() {
+  const p = appState.payload;
+  if (!p) return;
+  const k = p.kpis || {};
+  const inv = p.inventory_summary || {};
+  document.getElementById("nav-cnt-opp").textContent = String(k.total ?? 0);
+  document.getElementById("nav-cnt-inv").textContent = String(inv.em_estoque ?? 0);
+  document.getElementById("nav-cnt-sold").textContent = String(k.vendidas ?? 0);
+  document.getElementById("nav-cnt-quar").textContent = String((p.quarantine || []).length);
+  document.getElementById("fx-usd").textContent = `R$ ${Number(p.fx_usd || 5.6).toFixed(2).replace(".", ",")}`;
+  const tsShort = String(p.generated_at || "").split(" ").pop() || "--:--";
+  document.getElementById("live-text").textContent = `Ao vivo • ${tsShort}`;
+
+  document.querySelectorAll("#nav-list .nav-item").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.nav === appState.view);
+  });
+}
+
+function renderActiveView() {
+  const root = document.getElementById("view-root");
+  if (!appState.payload) {
+    root.innerHTML = '<div class="empty-state">Carregando dados do Radar SW...</div>';
+    return;
+  }
+  updateChrome();
+
+  const handlers = {
+    rerender: () => renderActiveView(),
+    refresh: () => loadDashboard(false),
+    onOpenAccount: id => openAccountDrawer(id),
+    onOpenAdGen: item => openAdGeneratorDrawer(item),
+    onFilterOppFromMarket: (ldVal, srvOrLatam) => {
+      appState.opp.lds = ldVal;
+      if (srvOrLatam === "LATAM") {
+        appState.opp.showLatam = true;
+        appState.opp.orig = "LATAM";
+        appState.opp.srv = "";
+      } else {
+        appState.opp.srv = srvOrLatam === "Todos" ? "" : srvOrLatam;
+      }
+      appState.view = "opportunities";
+      renderActiveView();
+    },
+  };
+
+  if (appState.view === "opportunities") {
+    renderOpportunities(root, appState.payload, appState.opp, appState.search, handlers);
+  } else if (appState.view === "inventory") {
+    renderInventoryView(root, appState.payload, appState.inv, handlers);
+  } else if (appState.view === "market") {
+    renderMarketView(root, appState.payload, appState.market, handlers);
+  } else {
+    renderSystemView(root, appState.payload, handlers);
+  }
+}
+
+function isFormBusy() {
+  return Boolean(appState.inv.showForm || appState.inv.sellId || appState.opp.popoverOpen);
+}
+
+async function loadDashboard(silent = false) {
+  try {
+    const data = await apiJson("/api/dashboard");
+    appState.payload = data;
+    document.getElementById("live-dot")?.classList.remove("stale");
+    if (!silent || !isFormBusy()) {
+      renderActiveView();
+    } else {
+      updateChrome();
+    }
+  } catch (err) {
+    document.getElementById("live-dot")?.classList.add("stale");
+    if (!silent) showToast("Falha ao carregar dashboard: " + err.message, true);
+  }
+}
+
+function boot() {
+  mountStaticIcons();
+
+  initDrawer(async action => {
+    if (action.type === "refresh") {
+      await loadDashboard(false);
+    } else if (action.type === "prefill_inventory" && action.account) {
+      const a = action.account;
+      appState.inv = {
+        showForm: true,
+        editId: null,
+        sellId: null,
+        preset: {
+          anuncio_id: a.id,
+          qtd_lds: a.qtd_lds,
+          servidor: a.servidor,
+          lds_texto: a.lds_texto,
+          custo_compra_brl: a.preco_brl || "",
+          custo_mid_brl: a.mid_fee_brl || 0,
+        },
+      };
+      appState.view = "inventory";
+      renderActiveView();
+    }
+  });
+
+  document.querySelectorAll("#nav-list .nav-item").forEach(btn => {
+    btn.onclick = () => {
+      appState.view = btn.dataset.nav;
+      document.getElementById("app-shell").classList.remove("mobile-nav-open");
+      renderActiveView();
+    };
+  });
+
+  document.getElementById("btn-collapse-sidebar").onclick = () => {
+    document.getElementById("app-shell").classList.toggle("sidebar-collapsed");
+  };
+  document.getElementById("btn-mobile-menu").onclick = () => {
+    document.getElementById("app-shell").classList.toggle("mobile-nav-open");
+  };
+  document.getElementById("btn-refresh-now").onclick = () => {
+    loadDashboard(false);
+    showToast("Painel atualizado.");
+  };
+
+  const searchInp = document.getElementById("global-search");
+  searchInp.oninput = e => {
+    appState.search = e.target.value;
+    if (appState.view !== "opportunities") appState.view = "opportunities";
+    renderActiveView();
+  };
+
+  window.addEventListener("keydown", e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      searchInp.focus();
+      searchInp.select();
+    } else if (e.key === "Escape") {
+      if (appState.opp.popoverOpen) {
+        appState.opp.popoverOpen = false;
+        renderActiveView();
+      }
+      closeDrawer();
+    }
+  });
+
+  document.addEventListener("click", e => {
+    if (appState.opp.popoverOpen && !e.target.closest("#opp-popover") && !e.target.closest("#btn-adv-filters")) {
+      appState.opp.popoverOpen = false;
+      renderActiveView();
+    }
+  });
+
+  loadDashboard(false);
+  setInterval(() => loadDashboard(true), 30000);
+}
+
+boot();

@@ -15,9 +15,34 @@ import sw_db
 import sw_html
 
 BASE_DIR = Path(__file__).resolve().parent
+WEB_DIR = BASE_DIR / "web"
 HTML_PATH = BASE_DIR / "radar_sw.html"
 XLSX_PATH = BASE_DIR / "sw_contas_fb.xlsx"
 DB_PATH = BASE_DIR / "dados" / "sw_mercado.db"
+
+_WEB_MIME = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".svg": "image/svg+xml",
+}
+
+
+def _serve_web_file(rel_path: str) -> tuple[bytes, str] | None:
+    clean = (rel_path or "").lstrip("/").replace("\\", "/")
+    if not clean or ".." in clean.split("/"):
+        return None
+    try:
+        web_root = WEB_DIR.resolve()
+        target = (web_root / clean).resolve()
+        if not target.is_relative_to(web_root):
+            return None
+        mime = _WEB_MIME.get(target.suffix.lower())
+        if not mime or not target.is_file():
+            return None
+        return target.read_bytes(), mime
+    except Exception:
+        return None
 
 
 def _read_status() -> dict:
@@ -268,12 +293,62 @@ class RadarWebHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         path = urlparse(self.path).path.rstrip("/") or "/"
 
-        if path in ("/", "/radar_sw.html"):
+        if path in ("/", "/app"):
+            asset = _serve_web_file("index.html")
+            if asset:
+                self._send_bytes(asset[0], asset[1])
+                return
+            if HTML_PATH.exists():
+                self._send_bytes(HTML_PATH.read_bytes(), "text/html; charset=utf-8")
+                return
+            msg = "<h1>Painel ainda não foi gerado. Aguarde a próxima varredura.</h1>".encode("utf-8")
+            self._send_bytes(msg, "text/html; charset=utf-8")
+            return
+
+        if path in ("/legacy", "/radar_sw.html"):
             if not HTML_PATH.exists():
                 msg = "<h1>radar_sw.html ainda não foi gerado. Aguarde a próxima varredura.</h1>".encode("utf-8")
                 self._send_bytes(msg, "text/html; charset=utf-8")
                 return
             self._send_bytes(HTML_PATH.read_bytes(), "text/html; charset=utf-8")
+            return
+
+        if path.startswith("/web/"):
+            asset = _serve_web_file(path[len("/web/"):])
+            if asset:
+                self._send_bytes(asset[0], asset[1])
+                return
+            self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
+            return
+
+        if path == "/api/dashboard":
+            if not DB_PATH.exists():
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "db_missing"})
+                return
+            conn = sw_db.get_connection(DB_PATH)
+            try:
+                payload = sw_html.build_dashboard_payload(conn)
+                payload["server_status"] = _read_status()
+                payload["ok"] = True
+                self._send_json(HTTPStatus.OK, payload)
+            finally:
+                conn.close()
+            return
+
+        if path.startswith("/api/account/"):
+            raw_id = path[len("/api/account/"):].strip("/")
+            if not raw_id.isdigit() or not DB_PATH.exists():
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_id_or_db"})
+                return
+            conn = sw_db.get_connection(DB_PATH)
+            try:
+                detail = sw_db.get_account_detail(conn, int(raw_id))
+                if not detail:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found"})
+                    return
+                self._send_json(HTTPStatus.OK, {"ok": True, "account": detail})
+            finally:
+                conn.close()
             return
 
         if path in ("/sw_contas_fb.xlsx", "/excel"):

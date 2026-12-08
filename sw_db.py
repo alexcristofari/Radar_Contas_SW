@@ -2051,3 +2051,98 @@ def compute_inventory_summary(conn: sqlite3.Connection, fx_rates: dict[str, floa
         "giro_medio_dias": giro_medio,
         "calibracao_por_ld": calibracao,
     }
+
+
+def get_account_detail(conn: sqlite3.Connection, anuncio_id: int) -> dict | None:
+    """Retorna dossiê completo de um anúncio para a Gaveta Lateral (histórico, vendedor e simulador)."""
+    row = conn.execute("SELECT * FROM anuncios WHERE id = ?", (int(anuncio_id),)).fetchone()
+    if not row:
+        return None
+    d = dict(row)
+    aid = int(d["id"])
+    fx_rates = get_fx_rates(conn)
+    usd_brl = float(fx_rates.get("USD", USD_TO_BRL))
+    market = compute_market_detailed(conn)
+    ev_info = market["eval_details"].get(aid, {})
+    floor_overrides = get_calibrated_floor_overrides(conn)
+    g2g = estimate_resale_margin(d, fx_rates=fx_rates, floor_overrides=floor_overrides)
+    alert = evaluate_alert(d, is_bargain=bool(ev_info.get("is_bargain")))
+
+    hist_rows = conn.execute(
+        "SELECT registrado_em, origem, vendedor, preco_brl, obs_preco, status "
+        "FROM historico_precos WHERE anuncio_id = ? ORDER BY id DESC LIMIT 20",
+        (aid,),
+    ).fetchall()
+    price_history = [dict(r) for r in hist_rows]
+
+    vp = str(d.get("vendedor_principal") or "").strip()
+    seller_accounts: list[dict] = []
+    if vp and vp.lower() not in ("facebook", "whatsapp", "não informado"):
+        s_rows = conn.execute(
+            "SELECT id, status, servidor, qtd_lds, lds_texto, preco_brl, ultima_vez_visto, data_post "
+            "FROM anuncios WHERE vendedor_principal = ? AND id != ? AND status IN ('ativo', 'vendido', 'expirado') "
+            "ORDER BY id DESC LIMIT 10",
+            (vp, aid),
+        ).fetchall()
+        seller_accounts = [dict(r) for r in s_rows]
+
+    p_now = to_num(d.get("preco_brl"))
+    mid_fee = estimate_mid_fee_brl(p_now, bool(d.get("mid_incluso"))) if (p_now and p_now > 0) else None
+    cost_total = round(p_now + mid_fee) if (p_now and p_now > 0 and mid_fee is not None) else None
+
+    resale_sim: list[dict] = []
+    realistic_usd = g2g.get("realistic_usd") if g2g else None
+    if realistic_usd and realistic_usd > 0:
+        for plat in ("PlayerAuctions", "Eldorado", "G2G"):
+            fee_pct = PLATFORM_FEES[plat]
+            net_brl = round(float(realistic_usd) * (1.0 - fee_pct / 100.0) * WITHDRAW_SPREAD_FACTOR * usd_brl)
+            profit_brl = round(net_brl - cost_total) if cost_total is not None else None
+            roi_pct = round((profit_brl / cost_total) * 100) if (profit_brl is not None and cost_total and cost_total > 0) else None
+            resale_sim.append({
+                "platform": plat,
+                "fee_pct": fee_pct,
+                "gross_usd": realistic_usd,
+                "net_brl": net_brl,
+                "profit_brl": profit_brl,
+                "roi_pct": roi_pct,
+            })
+
+    return {
+        "id": aid,
+        "status": d.get("status") or "ativo",
+        "vendido_motivo": d.get("vendido_motivo") or "",
+        "servidor": d.get("servidor") or "Não informado",
+        "qtd_lds": d.get("qtd_lds"),
+        "tier_max": d.get("tier_max") or "",
+        "lds_texto": d.get("lds_texto") or "",
+        "lds_canon": _parse_canon_lds(d.get("lds_canonicos")),
+        "tem_lucifer": bool(d.get("tem_lucifer")),
+        "preco_brl": p_now,
+        "preco_inicial_brl": to_num(d.get("preco_inicial_brl")),
+        "mid_incluso": bool(d.get("mid_incluso")),
+        "mid_fee_brl": mid_fee,
+        "cost_total_brl": cost_total,
+        "obs_preco": d.get("obs_preco") or "",
+        "swift_max": d.get("swift_max"),
+        "runas_speed": d.get("runas_speed") or "",
+        "pvp_extras": d.get("pvp_extras") or "",
+        "estagio": (g2g.get("estagio") if g2g else d.get("estagio")) or "Mid",
+        "vendedores": d.get("vendedores") or vp,
+        "vendedor_principal": vp,
+        "origens": d.get("origens") or "",
+        "data_post": d.get("data_post") or "",
+        "primeira_vez_visto": d.get("primeira_vez_visto") or "",
+        "ultima_vez_visto": d.get("ultima_vez_visto") or "",
+        "vezes_visto": int(d.get("vezes_visto") or 1),
+        "link": d.get("link_post") or d.get("album_url") or "",
+        "album_url": d.get("album_url") or "",
+        "vs_mercado": ev_info.get("vs_mercado") or "",
+        "p50_ref": ev_info.get("p50_ref"),
+        "pct_vs_p50": ev_info.get("pct_vs_p50"),
+        "alert": alert,
+        "g2g": g2g,
+        "fx_usd": round(usd_brl, 2),
+        "resale_sim": resale_sim,
+        "price_history": price_history,
+        "seller_accounts": seller_accounts,
+    }

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Radar de Contas SW</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23E05297'><polygon points='13 2 3 14 12 14 11 22 21 10 12 10 13 2'/></svg>">
+  <link rel="stylesheet" href="/web/styles/tokens.css">
+  <link rel="stylesheet" href="/web/styles/app.css">
+</head>
+<body>
+  <div class="app-shell" id="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="Navegação principal">
+      <div class="brand-row">
+        <div class="brand-mark">
+          <div class="brand-icon" id="brand-icon"></div>
+          <span class="brand-name">Radar SW</span>
+        </div>
+        <button class="btn btn-icon btn-sm" id="btn-collapse-sidebar" type="button" title="Recolher menu"></button>
+      </div>
+
+      <nav class="nav-list" id="nav-list">
+        <button class="nav-item active" data-nav="opportunities" type="button">
+          <span class="nav-ico" data-ico="bolt"></span>
+          <span class="nav-label">Oportunidades</span>
+          <span class="nav-badge" id="nav-cnt-opp">0</span>
+        </button>
+        <button class="nav-item" data-nav="inventory" type="button">
+          <span class="nav-ico" data-ico="briefcase"></span>
+          <span class="nav-label">Meu Estoque</span>
+          <span class="nav-badge" id="nav-cnt-inv">0</span>
+        </button>
+        <button class="nav-item" data-nav="market" type="button">
+          <span class="nav-ico" data-ico="chart"></span>
+          <span class="nav-label">Inteligência</span>
+          <span class="nav-badge" id="nav-cnt-sold">0</span>
+        </button>
+        <button class="nav-item" data-nav="system" type="button">
+          <span class="nav-ico" data-ico="server"></span>
+          <span class="nav-label">Sistema</span>
+          <span class="nav-badge" id="nav-cnt-quar">0</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="fx-chip">
+          <span class="nav-ico" data-ico="dollar"></span>
+          <span class="sidebar-foot-text">USD ref.: <strong class="num" id="fx-usd">R$ 5,60</strong></span>
+        </div>
+        <a class="btn btn-sm" href="/legacy" title="Abrir versão clássica anterior">
+          <span class="nav-ico" data-ico="history"></span>
+          <span class="sidebar-foot-text">Versão clássica</span>
+        </a>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <button class="btn btn-icon mobile-menu-btn" id="btn-mobile-menu" type="button" aria-label="Abrir menu"></button>
+        <div class="search-box">
+          <span id="search-icon-slot"></span>
+          <input id="global-search" type="search" placeholder="Buscar LD (Lucifer, Nephthys...), vendedor ou grupo..." autocomplete="off">
+          <span class="kbd-hint">Ctrl K</span>
+        </div>
+        <div class="topbar-right">
+          <div class="live-pill" title="Atualização automática silenciosa a cada 30s">
+            <span class="live-dot" id="live-dot"></span>
+            <span id="live-text">Ao vivo • --:--</span>
+          </div>
+          <button class="btn" id="btn-refresh-now" type="button" title="Atualizar dados agora"></button>
+        </div>
+      </header>
+
+      <main class="view-root" id="view-root"></main>
+    </div>
+  </div>
+
+  <div class="drawer-backdrop" id="drawer-backdrop"></div>
+  <aside class="drawer" id="account-drawer" aria-hidden="true"></aside>
+  <div class="toast-root" id="toast-root"></div>
+
+  <script type="module" src="/web/js/app.js"></script>
+</body>
+</html>
