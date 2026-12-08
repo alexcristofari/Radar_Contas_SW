@@ -33,6 +33,7 @@ def _read_status() -> dict:
         "xlsx_exists": XLSX_PATH.exists(),
         "total_contas": None,
         "total_vendidas": None,
+        "total_expiradas": None,
         "wpp_last_scan": None,
         "fb_last_scan": None,
         "autodeploy_last_run": None,
@@ -50,6 +51,7 @@ def _read_status() -> dict:
                     info["total_contas"] = cur.execute(q).fetchone()[0]
                     if cand == "anuncios":
                         info["total_vendidas"] = cur.execute("SELECT COUNT(*) FROM anuncios WHERE status='vendido'").fetchone()[0]
+                        info["total_expiradas"] = cur.execute("SELECT COUNT(*) FROM anuncios WHERE status='expirado'").fetchone()[0]
                     break
             if "meu_estoque" in tables:
                 info["meu_estoque_ativas"] = cur.execute("SELECT COUNT(*) FROM meu_estoque WHERE status='estoque'").fetchone()[0]

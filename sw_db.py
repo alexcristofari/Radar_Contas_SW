@@ -695,13 +695,34 @@ def mark_account_sold(
 
 
 def reopen_account(conn: sqlite3.Connection, anuncio_id: int) -> bool:
-    """Reabre conta marcada como vendida para status ativo."""
+    """Reabre conta marcada como vendida ou expirada para status ativo."""
+    now_s = datetime.now().strftime("%d/%m/%Y %H:%M")
     cur = conn.execute(
-        "UPDATE anuncios SET status='ativo', vendido_em='', vendido_motivo='' WHERE id = ? AND status='vendido'",
-        (anuncio_id,),
+        "UPDATE anuncios SET status='ativo', vendido_em='', vendido_motivo='', ultima_vez_visto=? "
+        "WHERE id = ? AND status IN ('vendido', 'expirado')",
+        (now_s, anuncio_id),
     )
     conn.commit()
     return cur.rowcount > 0
+
+
+def expire_stale_accounts(conn: sqlite3.Connection, stale_hours: int = 72) -> int:
+    """Move contas ativas que não reaparecem há >= stale_hours para status='expirado' sem poluir vendidas."""
+    cutoff = datetime.now() - timedelta(hours=max(1, int(stale_hours)))
+    rows = conn.execute("SELECT id, ultima_vez_visto, primeira_vez_visto FROM anuncios WHERE status='ativo'").fetchall()
+    to_expire: list[int] = []
+    for r in rows:
+        dt = _parse_dt(r["ultima_vez_visto"] or r["primeira_vez_visto"] or "")
+        if dt != datetime.min and dt <= cutoff:
+            to_expire.append(int(r["id"]))
+    if not to_expire:
+        return 0
+    conn.executemany(
+        "UPDATE anuncios SET status='expirado', vendido_motivo='expirado_3d' WHERE id=? AND status='ativo'",
+        [(aid,) for aid in to_expire],
+    )
+    conn.commit()
+    return len(to_expire)
 
 
 def estimate_mid_fee_brl(price_brl: float, mid_incluso: bool) -> int:
@@ -1100,7 +1121,7 @@ def compute_market_detailed(conn: sqlite3.Connection) -> dict:
     for row in rows:
         d = dict(row)
         status = str(d.get("status") or "").lower()
-        if status not in ("ativo", "vendido"):
+        if status not in ("ativo", "vendido", "expirado"):
             continue
         q = to_int(d.get("qtd_lds"))
         latam = is_latam_or_foreign(d)
@@ -1125,7 +1146,7 @@ def compute_market_detailed(conn: sqlite3.Connection) -> dict:
         if latam:
             if q is not None and q >= 0:
                 ld_label = "10+" if q >= 10 else str(q)
-                if status == "ativo":
+                if status in ("ativo", "expirado"):
                     latam_groups.setdefault(ld_label, []).append((float(price), q))
                 else:
                     latam_sold_groups.setdefault(ld_label, []).append(float(price))
@@ -1362,12 +1383,16 @@ def upsert_posts(conn: sqlite3.Connection, posts: list[dict], default_origem: st
                         final_obs = f"{drop_tag} | {cleaned_obs}" if cleaned_obs else drop_tag
 
             # Re-alerta inteligente para repost de conta quente (Foco 5-8+ / Jackpot) após >=20h ou novo vendedor
-            if not reset_discord and int(existing["discord_notificado"] or 0) == 1:
+            existing_status = str(existing["status"] or "ativo").strip().lower()
+            target_status = "vendido" if existing_status == "vendido" else status
+            target_motivo = (existing["vendido_motivo"] or "") if existing_status == "vendido" else ""
+
+            if target_status != "vendido" and not reset_discord and int(existing["discord_notificado"] or 0) == 1:
                 prev_seen_dt = _parse_dt(existing["ultima_vez_visto"] or "")
                 cur_seen_dt = _parse_dt(coletado_em)
                 hours_since = ((cur_seen_dt - prev_seen_dt).total_seconds() / 3600.0) if (prev_seen_dt != datetime.min and cur_seen_dt != datetime.min) else 0.0
                 new_vendor_appeared = bool(vendedor and new_vendedores != (existing["vendedores"] or ""))
-                if hours_since >= 20.0 or new_vendor_appeared:
+                if hours_since >= 20.0 or new_vendor_appeared or existing_status == "expirado":
                     probe_row = dict(existing)
                     probe_row["preco_brl"] = final_p
                     probe_row["obs_preco"] = final_obs
@@ -1382,11 +1407,11 @@ def upsert_posts(conn: sqlite3.Connection, posts: list[dict], default_origem: st
                 """UPDATE anuncios SET ultima_vez_visto=?, data_post=?, vezes_visto=vezes_visto+1, origens=?,
                    vendedores=?, servidor=?, swift_max=?, runas_speed=?, pvp_extras=?, album_url=?, link_post=?,
                    preco_brl=?, preco_inicial_brl=?, obs_preco=?, mid_incluso=MAX(mid_incluso, ?), status=?,
-                   discord_notificado=CASE WHEN ? THEN 0 ELSE discord_notificado END WHERE id=?""",
+                   vendido_motivo=?, discord_notificado=CASE WHEN ? THEN 0 ELSE discord_notificado END WHERE id=?""",
                 (
                     coletado_em, data_post or existing["data_post"], new_origens, new_vendedores, new_srv,
                     new_swift, new_runas, new_pvp, new_album, new_link, final_p, p_ini, final_obs, int(mid_incluso),
-                    status, reset_discord, aid,
+                    target_status, target_motivo, reset_discord, aid,
                 ),
             )
         else:
@@ -1451,10 +1476,13 @@ def upsert_posts(conn: sqlite3.Connection, posts: list[dict], default_origem: st
 
 
 def _parse_dt(s: str) -> datetime:
-    try:
-        return datetime.strptime((s or "").strip(), "%d/%m/%Y %H:%M")
-    except ValueError:
-        return datetime.min
+    txt = (s or "").strip()
+    for fmt in ("%d/%m/%Y %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            return datetime.strptime(txt, fmt)
+        except ValueError:
+            continue
+    return datetime.min
 
 
 def _parse_age_min(data_post: str) -> int:

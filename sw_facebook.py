@@ -598,7 +598,7 @@ FB_UNAVAILABLE_PHRASES = (
 )
 
 
-def check_sold_fb_posts(profile_dir: Path, db_path: Path, max_checks: int = 10) -> int:
+def check_sold_fb_posts(profile_dir: Path, db_path: Path, max_checks: int = 25) -> int:
     """Verifica posts antigos do Facebook com bom custo/LD e marca os apagados como vendidos."""
     if not db_path.exists():
         print("FB_SOLD_CHECK_SKIP no_db", flush=True)
@@ -606,8 +606,10 @@ def check_sold_fb_posts(profile_dir: Path, db_path: Path, max_checks: int = 10) 
     conn = sw_db.get_connection(db_path)
     rows = conn.execute(
         "SELECT id, link_post, preco_brl FROM anuncios "
-        "WHERE status='ativo' AND link_post LIKE '%facebook.com/groups/%/posts/%' "
-        "ORDER BY (CASE WHEN COALESCE(qtd_lds, 0) >= 4 THEN 0 ELSE 1 END), COALESCE(preco_brl, 999999) ASC, id DESC LIMIT ?",
+        "WHERE status IN ('ativo', 'expirado') AND link_post LIKE '%facebook.com/groups/%/posts/%' "
+        "ORDER BY (CASE WHEN status='expirado' THEN 0 ELSE 1 END), "
+        "(CASE WHEN COALESCE(preco_brl, 999999) <= 1200 AND COALESCE(qtd_lds, 0) >= 4 THEN 0 ELSE 1 END), "
+        "id DESC LIMIT ?",
         (max_checks,),
     ).fetchall()
     if not rows:
@@ -655,7 +657,7 @@ def main() -> None:
     parser.add_argument("--profile", default=str(DEFAULT_PROFILE), help="Diretório do perfil Chrome do Facebook.")
     parser.add_argument("--login", action="store_true", help="Abre Chrome para fazer login no Facebook.")
     parser.add_argument("--check-sold", action="store_true", help="Verifica posts antigos apagados no Facebook e marca como vendidos.")
-    parser.add_argument("--max-checks", type=int, default=10, help="Limite de posts para checar no --check-sold.")
+    parser.add_argument("--max-checks", type=int, default=25, help="Limite de posts para checar no --check-sold.")
     parser.add_argument("--group-url", default="", help="URL única de grupo (sobrescreve fb_groups.json).")
     parser.add_argument("--groups-file", default=str(DEFAULT_GROUPS_FILE), help="JSON com lista de grupos BR/LATAM.")
     parser.add_argument("--hours", type=int, default=12, help="Janela máxima em horas.")

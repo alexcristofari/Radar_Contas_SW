@@ -310,7 +310,14 @@ def main() -> None:
                 if sent:
                     actions.append(f"Alerta Discord enviado ({key})")
 
-            # Verificação diária leve de anúncios apagados no Facebook (marca como vendido)
+            # Expira anúncios sem reaparecer há >72h (sem contaminar vendidas)
+            exp_n = sw_db.expire_stale_accounts(conn, stale_hours=72)
+            if exp_n > 0:
+                import sw_html
+                sw_html.export_html(conn, BASE_DIR / "radar_sw.html")
+                actions.append(f"Expiradas >72h: {exp_n}")
+
+            # Verificação diária de anúncios apagados no Facebook (marca como vendido)
             today_s = datetime.now().strftime("%Y-%m-%d")
             if (
                 not args.no_recovery
@@ -320,12 +327,12 @@ def main() -> None:
             ):
                 try:
                     sc_res = subprocess.run(
-                        [sys.executable, str(BASE_DIR / "sw_facebook.py"), "--check-sold", "--max-checks", "10", "--db", str(db_path)],
+                        [sys.executable, str(BASE_DIR / "sw_facebook.py"), "--check-sold", "--max-checks", "25", "--db", str(db_path)],
                         capture_output=True,
                         text=True,
                         encoding="utf-8",
                         errors="replace",
-                        timeout=180,
+                        timeout=300,
                     )
                     if sc_res.returncode == 0:
                         sw_db.set_meta(conn, "fb_sold_check_date", today_s)

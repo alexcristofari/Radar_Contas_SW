@@ -283,6 +283,7 @@ def main() -> None:
 
     if args.export_only:
         conn = sw_db.get_connection(db_path)
+        sw_db.expire_stale_accounts(conn, stale_hours=72)
         export_workbook(conn, out_path)
         sw_html.export_html(conn, out_path.parent / "radar_sw.html")
         conn.close()
@@ -306,6 +307,7 @@ def main() -> None:
         sw_db.sync_tiers_from_rows(conn, tier_rows)
 
     res = sw_db.upsert_posts(conn, posts, default_origem=args.origem)
+    sw_db.expire_stale_accounts(conn, stale_hours=72)
     q_added = 0
     if args.quarantine and Path(args.quarantine).exists():
         q_items = json.loads(Path(args.quarantine).read_text(encoding="utf-8-sig"))

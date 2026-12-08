@@ -278,6 +278,7 @@ HTML_TEMPLATE = """<!doctype html>
       <button class="view-tab" data-view="focus" type="button">🎯 Foco 5–8+ LDs (<span id="tab-focus-cnt">0</span>)</button>
       <button class="view-tab" data-view="all" type="button">📊 Todas as Contas (<span id="tab-all-cnt">0</span>)</button>
       <button class="view-tab" data-view="sold" type="button">✅ Vendidas (<span id="tab-sold-cnt">0</span>)</button>
+      <button class="view-tab" data-view="expired" type="button">⏳ Expiradas (&gt;3d) (<span id="tab-exp-cnt">0</span>)</button>
       <button class="view-tab" data-view="inventory" type="button">💼 Meu Estoque (<span id="tab-inv-cnt">0</span>)</button>
     </div>
     <div class="sec-head">
@@ -290,9 +291,12 @@ HTML_TEMPLATE = """<!doctype html>
       <button class="pill" data-rmode="seen" type="button">♻️ Últimas Postadas / Reposts</button>
       <span class="muted" style="margin-left:6px;font-weight:600">Período:</span>
       <button class="pill active" data-window="all" type="button">Todas</button>
-      <button class="pill" data-window="6" type="button">Últimas 6h</button>
-      <button class="pill" data-window="24" type="button">Últimas 24h</button>
-      <button class="pill" data-window="48" type="button">Últimas 48h</button>
+      <button class="pill" data-window="1" type="button">1h</button>
+      <button class="pill" data-window="3" type="button">3h</button>
+      <button class="pill" data-window="6" type="button">6h</button>
+      <button class="pill" data-window="12" type="button">12h</button>
+      <button class="pill" data-window="24" type="button">24h</button>
+      <button class="pill" data-window="48" type="button">48h</button>
     </div>
     <div class="controls">
       <input id="q" type="search" placeholder="Buscar LD (Lucifer, Nephthys...), vendedor, grupo ou PvP...">
@@ -497,6 +501,7 @@ function renderHeader() {
   document.getElementById("tab-focus-cnt").textContent = String(k.focus_5_8);
   document.getElementById("tab-all-cnt").textContent = String(k.total);
   document.getElementById("tab-sold-cnt").textContent = String(k.vendidas ?? 0);
+  document.getElementById("tab-exp-cnt").textContent = String(k.expiradas ?? 0);
   const invCnt = (DATA.inventory_summary && DATA.inventory_summary.em_estoque != null)
     ? DATA.inventory_summary.em_estoque
     : (DATA.inventory || []).filter(x => x.status === "estoque").length;
@@ -585,14 +590,17 @@ async function toggleSold(id, action, btn) {
     if (!resp.ok || !res.ok) throw new Error(res.error || "Erro HTTP");
     const acc = DATA.accounts.find(x => x.id === id);
     if (acc) {
+      const prev = acc.status || "ativo";
       acc.status = res.status;
+      if (prev === "ativo") DATA.kpis.total = Math.max(0, (DATA.kpis.total || 0) - 1);
+      else if (prev === "vendido") DATA.kpis.vendidas = Math.max(0, (DATA.kpis.vendidas || 0) - 1);
+      else if (prev === "expirado") DATA.kpis.expiradas = Math.max(0, (DATA.kpis.expiradas || 0) - 1);
+
       if (res.status === "vendido") {
         acc.vendido_motivo = "manual";
         DATA.kpis.vendidas = (DATA.kpis.vendidas || 0) + 1;
-        DATA.kpis.total = Math.max(0, (DATA.kpis.total || 0) - 1);
       } else {
         acc.vendido_motivo = "";
-        DATA.kpis.vendidas = Math.max(0, (DATA.kpis.vendidas || 0) - 1);
         DATA.kpis.total = (DATA.kpis.total || 0) + 1;
       }
     }
@@ -621,8 +629,9 @@ function copyWppQuery(id, btn) {
 function setView(v, autoRender = true) {
   state.view = v;
   const isInv = v === "inventory";
+  const showRecentBar = !isInv && v !== "sold" && v !== "expired";
   document.querySelectorAll("#view-tabs .view-tab").forEach(b => b.classList.toggle("active", b.dataset.view === v));
-  document.getElementById("recent-bar").classList.toggle("hidden", v !== "recent");
+  document.getElementById("recent-bar").classList.toggle("hidden", !showRecentBar);
   document.querySelector(".controls").classList.toggle("hidden", isInv);
   document.getElementById("toggles").classList.toggle("hidden", isInv);
   document.getElementById("acc-list-wrap").classList.toggle("hidden", isInv);
@@ -650,6 +659,10 @@ function setView(v, autoRender = true) {
     state.sort = "recent";
     document.getElementById("sort").value = "recent";
     document.getElementById("view-heading").textContent = "Contas Marcadas como Vendidas (Parâmetro de Mercado)";
+  } else if (v === "expired") {
+    state.sort = "recent";
+    document.getElementById("sort").value = "recent";
+    document.getElementById("view-heading").textContent = "Contas Expiradas (>3 dias sem reaparecer — não poluem Vendidas P50)";
   } else {
     if (state.sort === "recent" || state.sort === "roi_combo") {
       state.sort = "pct";
@@ -684,16 +697,20 @@ function renderVsCell(a) {
 function renderAccounts() {
   const q = state.q.trim().toLowerCase();
   const isSoldView = state.view === "sold";
+  const isExpView = state.view === "expired";
   let list = DATA.accounts.filter(a => {
+    const st = a.status || "ativo";
     if (isSoldView) {
-      if (a.status !== "vendido") return false;
-    } else if (a.status === "vendido") {
+      if (st !== "vendido") return false;
+    } else if (isExpView) {
+      if (st !== "expirado") return false;
+    } else if (st !== "ativo") {
       return false;
     }
-    if (!state.showLatam && state.orig !== "LATAM" && a.is_latam && !isSoldView) return false;
+    if (!state.showLatam && state.orig !== "LATAM" && a.is_latam && !isSoldView && !isExpView) return false;
     if (state.view === "focus" && (a.qtd_lds ?? -1) < 5) return false;
     if (state.view === "roi" && (a.foreign || a.g2g_suspect || a.g2g_profit_mid == null || a.g2g_profit_mid <= 0)) return false;
-    if (state.view === "recent" && state.recentWindow !== "all") {
+    if (!isSoldView && !isExpView && state.recentWindow !== "all") {
       const lim = Number(state.recentWindow);
       const hrs = state.recentMode === "seen" ? a.last_seen_hours_ago : a.added_hours_ago;
       if (hrs == null || hrs > lim) return false;
@@ -725,7 +742,7 @@ function renderAccounts() {
   const isRoiValid = a => !a.foreign && !a.g2g_suspect;
   list.sort((a, b) => {
     if (state.sort === "recent") {
-      if (state.view === "recent" && state.recentMode === "seen") {
+      if (isExpView || (state.recentMode === "seen" && !isSoldView)) {
         return (b.last_seen_ts - a.last_seen_ts) || (b.id - a.id);
       }
       return (b.added_ts - a.added_ts) || (b.id - a.id);
@@ -753,7 +770,8 @@ function renderAccounts() {
     return (b.added_ts - a.added_ts) || (b.id - a.id);
   });
 
-  document.getElementById("shown-count").textContent = `${list.length} de ${isSoldView ? (DATA.kpis.vendidas ?? list.length) : DATA.kpis.total}`;
+  const totalDen = isSoldView ? (DATA.kpis.vendidas ?? list.length) : isExpView ? (DATA.kpis.expiradas ?? list.length) : DATA.kpis.total;
+  document.getElementById("shown-count").textContent = `${list.length} de ${totalDen}`;
   document.getElementById("acc-body").innerHTML = list.length ? list.map(a => {
     const link = safeUrl(a.link);
     const zapUrl = wppLink(a);
@@ -766,20 +784,23 @@ function renderAccounts() {
     const infoParts = [a.swift_max ? `Swift ${a.swift_max}` : "", stripUrls(a.runas_speed), stripUrls(a.pvp_extras)].filter(Boolean);
     const infoText = infoParts.join(" • ") || "—";
     const origShort = shortOrigin(a.origens || "—");
-    const newTag = (a.status !== "vendido" && a.added_hours_ago != null && a.added_hours_ago <= 6) ? '<span class="b-new">NOVA</span>' : "";
-    const showSeen = (state.view === "recent" && state.recentMode === "seen");
+    const newTag = (a.status === "ativo" && a.added_hours_ago != null && a.added_hours_ago <= 6) ? '<span class="b-new">NOVA</span>' : "";
+    const showSeen = (!isSoldView && state.recentMode === "seen") || isExpView;
     const tsRaw = showSeen ? (a.ultima_vez_visto || a.primeira_vez_visto) : a.primeira_vez_visto;
     const tsShort = tsRaw ? tsRaw.replace(/\\/\\d{4}/, "") : "—";
     const repostTag = (showSeen && a.vezes_visto > 1) ? ` <span class="muted">(${a.vezes_visto}×)</span>` : "";
     const soldBtn = a.status === "vendido"
       ? `<button class="act-btn" type="button" onclick="event.stopPropagation();toggleSold(${a.id},'reopen',this)" title="Voltar para ativas">↩ Reabrir</button>`
+      : a.status === "expirado"
+      ? `<button class="act-btn act-sold" type="button" onclick="event.stopPropagation();toggleSold(${a.id},'sold',this)" title="Confirmar como vendida (entra em Vendidas P50)">✅ Vendida</button><button class="act-btn" type="button" onclick="event.stopPropagation();toggleSold(${a.id},'reopen',this)" title="Reabrir como ativa">↩</button>`
       : `<button class="act-btn act-sold" type="button" onclick="event.stopPropagation();toggleSold(${a.id},'sold',this)" title="Marcar como vendida (preserva preço na base)">✅ Vendida</button>`;
     const zapBtn = zapUrl ? `<a class="act-btn act-zap" href="${esc(zapUrl)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="Chamar vendedor no WhatsApp">Zap</a>` : "";
     const copyBtn = isWpp ? `<button class="act-btn" type="button" onclick="event.stopPropagation();copyWppQuery(${a.id},this)" title="Copiar trecho para buscar na lupa do grupo">📋</button>` : "";
     const invBtn = a.status !== "vendido" ? `<button class="act-btn" type="button" onclick="event.stopPropagation();prefillInventoryFromRadar(${a.id})" title="Cadastrar em Meu Estoque">💼</button>` : "";
     const openBtn = link ? `<a class="open-link" href="${esc(link)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Abrir</a>` : "";
+    const badgeLbl = a.status === "vendido" ? "✅ Vendida" : a.status === "expirado" ? "⏳ Expirada (>3d)" : a.badge;
     return `<tr>
-      <td><span class="badge ${tierBadgeClass(a.alert_tier)}">${esc(a.status === "vendido" ? "✅ Vendida" : a.badge)}</span>${newTag}</td>
+      <td><span class="badge ${tierBadgeClass(a.alert_tier)}">${esc(badgeLbl)}</span>${newTag}</td>
       <td>${esc(a.srv_norm)}</td>
       <td title="${esc(a.lds_texto)}"><div class="clamp"><span class="ld-pill">${ldPill}</span>${esc(a.lds_texto)}</div></td>
       <td class="num">${priceStr}${rldStr}${subPrice}</td>
@@ -800,7 +821,9 @@ document.querySelectorAll("#view-tabs .view-tab").forEach(b => b.onclick = () =>
 document.querySelectorAll("#recent-bar .pill[data-rmode]").forEach(b => b.onclick = () => {
   state.recentMode = b.dataset.rmode;
   document.querySelectorAll("#recent-bar .pill[data-rmode]").forEach(x => x.classList.toggle("active", x === b));
-  document.getElementById("view-heading").textContent = state.recentMode === "seen" ? "Últimas Postadas / Reposts" : "Contas Mais Recentes Adicionadas";
+  if (state.view === "recent") {
+    document.getElementById("view-heading").textContent = state.recentMode === "seen" ? "Últimas Postadas / Reposts" : "Contas Mais Recentes Adicionadas";
+  }
   renderAccounts();
 });
 document.querySelectorAll("#recent-bar .pill[data-window]").forEach(b => b.onclick = () => {
@@ -835,7 +858,7 @@ document.getElementById("btn-reset").onclick = () => {
   document.getElementById("f-lds").value = "";
   document.getElementById("f-orig").value = "";
   document.querySelectorAll("#toggles .pill").forEach(b => b.classList.remove("active"));
-  document.querySelectorAll("#recent-bar .pill").forEach(x => x.classList.toggle("active", x.dataset.window === "all"));
+  document.querySelectorAll("#recent-bar .pill[data-window]").forEach(x => x.classList.toggle("active", x.dataset.window === "all"));
   setView(state.view);
 };
 
@@ -1065,16 +1088,17 @@ def build_dashboard_payload(conn) -> dict:
     fx_rates = sw_db.get_fx_rates(conn)
     floor_overrides = sw_db.get_calibrated_floor_overrides(conn)
     eval_details = market["eval_details"]
-    rows = conn.execute("SELECT * FROM anuncios WHERE status IN ('ativo', 'vendido') ORDER BY id DESC").fetchall()
+    rows = conn.execute("SELECT * FROM anuncios WHERE status IN ('ativo', 'vendido', 'expirado') ORDER BY id DESC").fetchall()
 
     now_dt = datetime.now()
     accounts = []
-    urgent_cnt = bargain_cnt = brl_cnt = focus_cnt = added_24h_cnt = roi_hot_cnt = roi_pos_cnt = active_cnt = sold_cnt = 0
+    urgent_cnt = bargain_cnt = brl_cnt = focus_cnt = added_24h_cnt = roi_hot_cnt = roi_pos_cnt = active_cnt = sold_cnt = expired_cnt = 0
     for row in rows:
         d = dict(row)
         aid = d["id"]
         st_acc = str(d.get("status") or "ativo").lower()
         is_sold = (st_acc == "vendido")
+        is_exp = (st_acc == "expirado")
         ev_info = eval_details.get(aid, {})
         is_bargain = bool(ev_info.get("is_bargain"))
         alert = sw_db.evaluate_alert(d, is_bargain=is_bargain)
@@ -1095,6 +1119,8 @@ def build_dashboard_payload(conn) -> dict:
         g2g = sw_db.estimate_resale_margin(d, fx_rates=fx_rates, floor_overrides=floor_overrides)
         if is_sold:
             sold_cnt += 1
+        elif is_exp:
+            expired_cnt += 1
         else:
             active_cnt += 1
             if alert["urgent"]:
@@ -1174,6 +1200,7 @@ def build_dashboard_payload(conn) -> dict:
         "kpis": {
             "total": active_cnt,
             "vendidas": sold_cnt,
+            "expiradas": expired_cnt,
             "brl_priced": brl_cnt,
             "urgent": urgent_cnt,
             "bargains": bargain_cnt,
