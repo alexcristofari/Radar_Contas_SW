@@ -11,17 +11,17 @@ Diretrizes visuais e estruturais do novo frontend modular (`web/`) do **Radar de
 ## 2. Paleta & Profundidade em Camadas (`web/styles/tokens.css`)
 | Token | Valor | Uso |
 | :--- | :--- | :--- |
-| `--bg-canvas` | `#070713` | Fundo base obsidian-indigo |
-| `--bg-sidebar` | `#0C0B1E` | Navegação lateral e barra superior |
-| `--bg-surface` | `#121028` | Painéis, tabelas e cards primários |
-| `--bg-elevated` | `#1A1736` | Gaveta lateral, popovers, estado hover/input |
-| `--border` | `rgba(176, 140, 230, 0.14)` | Separadores e contornos sutis |
-| `--border-strong` | `rgba(224, 82, 151, 0.42)` | Foco ativo e superfícies flutuantes |
-| `--text-primary` | `#F4F1FF` | Títulos, nomes de LDs, valores principais (`>= 12:1`) |
-| `--text-secondary` | `#B4ACD4` | Subtextos e cabeçalhos (`>= 7:1`) |
-| `--text-muted` | `#8B83AD` | Metadados de apoio e timestamps (`>= 4.6:1`) |
-| `--accent-grad` | `linear-gradient(135deg, #7B2CBF 0%, #E05297 100%)` | Exclusivo para item ativo na sidebar e CTA primário |
-| `--accent-solid` | `#E05297` | Links e marcadores sutis |
+| `--bg-canvas` | `#000000` | Fundo base preto puro |
+| `--bg-sidebar` | `#0A0208` | Navegação lateral e barra superior |
+| `--bg-surface` | `#13040F` | Painéis, tabelas e cards primários |
+| `--bg-elevated` | `#26051D` | Gaveta lateral, popovers, estado hover/input (roxo-vinho profundo) |
+| `--border` | `rgba(186, 68, 146, 0.22)` | Separadores e contornos sutis |
+| `--border-strong` | `rgba(217, 70, 155, 0.50)` | Foco ativo e superfícies flutuantes |
+| `--text-primary` | `#F7EEF4` | Títulos, nomes de LDs, valores principais (`>= 12:1`) |
+| `--text-secondary` | `#C9AFC0` | Subtextos e cabeçalhos (`>= 7:1`) |
+| `--text-muted` | `#97798E` | Metadados de apoio e timestamps (`>= 4.6:1`) |
+| `--accent-grad` | `linear-gradient(135deg, #5E1148 0%, #B8297A 100%)` | Exclusivo para item ativo na sidebar e CTA primário |
+| `--accent-solid` | `#D9469B` | Links e marcadores sutis |
 | `--sem-profit` | `#34D399` | ROI positivo, lucro líquido, conta confirmada |
 | `--sem-gold` | `#F5B942` | Lúcifer, Jackpot e Combo God-Tier |
 | `--sem-info` | `#7DD3FC` | Swift 225+ e telemetria técnica |

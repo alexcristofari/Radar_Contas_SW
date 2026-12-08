@@ -14,7 +14,7 @@ function renderComparativeChart(rows) {
   return `
     <div class="chart-wrap">
       <div class="chart-legend">
-        <span><span class="legend-dot" style="background:#8B83AD"></span>Mediana BR (P50)</span>
+        <span><span class="legend-dot" style="background:#97798E"></span>Mediana BR (P50)</span>
         <span><span class="legend-dot" style="background:#F5B942"></span>Líquido Est. G2G (Piso)</span>
         <span><span class="legend-dot" style="background:#34D399"></span>Vendidas (P50)</span>
       </div>
@@ -22,7 +22,7 @@ function renderComparativeChart(rows) {
         ${valid.map((r, i) => {
           const x0 = 42 + i * groupW;
           const items = [
-            { v: r.p50 || 0, c: "#8B83AD" },
+            { v: r.p50 || 0, c: "#97798E" },
             { v: r.g2g_net_brl || 0, c: "#F5B942" },
             { v: r.vendidas_p50 || 0, c: "#34D399" },
           ];
@@ -33,7 +33,7 @@ function renderComparativeChart(rows) {
             const y = 148 - bh;
             return `<rect x="${x}" y="${y}" width="${bw}" height="${bh}" rx="3" fill="${it.c}"/>`;
           }).join("");
-          return `${bars}<text x="${x0 + bw * 1.5}" y="168" text-anchor="middle" fill="#B4ACD4" font-size="11">${esc(r.ld_label)} LDs</text>`;
+          return `${bars}<text x="${x0 + bw * 1.5}" y="168" text-anchor="middle" fill="#C9AFC0" font-size="11">${esc(r.ld_label)} LDs</text>`;
         }).join("")}
       </svg>
     </div>

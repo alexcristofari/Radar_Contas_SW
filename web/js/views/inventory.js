@@ -25,8 +25,8 @@ function renderProfitChart(items) {
           const color = val >= 0 ? "#34D399" : "#FB7185";
           return `
             <rect x="${x}" y="${y}" width="${barW}" height="${bh}" rx="4" fill="${color}" fill-opacity="0.88"/>
-            <text x="${x + barW / 2}" y="${y - 6}" text-anchor="middle" fill="#F4F1FF" font-size="11" font-weight="600">${Math.round(val)}</text>
-            <text x="${x + barW / 2}" y="135" text-anchor="middle" fill="#8B83AD" font-size="10.5">${b.qtd_lds || "?"}LD</text>
+            <text x="${x + barW / 2}" y="${y - 6}" text-anchor="middle" fill="#F7EEF4" font-size="11" font-weight="600">${Math.round(val)}</text>
+            <text x="${x + barW / 2}" y="135" text-anchor="middle" fill="#97798E" font-size="10.5">${b.qtd_lds || "?"}LD</text>
           `;
         }).join("")}
       </svg>

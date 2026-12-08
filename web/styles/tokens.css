@@ -1,20 +1,20 @@
 :root {
-  --bg-canvas: #070713;
-  --bg-sidebar: #0C0B1E;
-  --bg-surface: #121028;
-  --bg-elevated: #1A1736;
-  --bg-hover: rgba(145, 110, 215, 0.11);
+  --bg-canvas: #000000;
+  --bg-sidebar: #0A0208;
+  --bg-surface: #13040F;
+  --bg-elevated: #26051D;
+  --bg-hover: rgba(196, 54, 148, 0.14);
 
-  --border: rgba(176, 140, 230, 0.14);
-  --border-strong: rgba(224, 82, 151, 0.44);
+  --border: rgba(186, 68, 146, 0.22);
+  --border-strong: rgba(217, 70, 155, 0.50);
 
-  --text-primary: #F4F1FF;
-  --text-secondary: #B4ACD4;
-  --text-muted: #8B83AD;
+  --text-primary: #F7EEF4;
+  --text-secondary: #C9AFC0;
+  --text-muted: #97798E;
 
-  --accent-grad: linear-gradient(135deg, #7B2CBF 0%, #E05297 100%);
-  --accent-solid: #E05297;
-  --accent-soft: rgba(224, 82, 151, 0.14);
+  --accent-grad: linear-gradient(135deg, #5E1148 0%, #B8297A 100%);
+  --accent-solid: #D9469B;
+  --accent-soft: rgba(184, 41, 122, 0.20);
 
   --sem-profit: #34D399;
   --sem-profit-bg: rgba(52, 211, 153, 0.12);
@@ -23,10 +23,10 @@
   --sem-info: #7DD3FC;
   --sem-info-bg: rgba(125, 211, 252, 0.12);
   --sem-danger: #FB7185;
-  --sem-danger-bg: rgba(251, 113, 133, 0.13);
+  --sem-danger-bg: rgba(251, 113, 133, 0.14);
 
-  --shadow-float: 0 20px 44px rgba(3, 2, 12, 0.62);
-  --shadow-popover: 0 14px 32px rgba(3, 2, 12, 0.56);
+  --shadow-float: 0 20px 44px rgba(0, 0, 0, 0.85);
+  --shadow-popover: 0 14px 32px rgba(0, 0, 0, 0.78);
 
   --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: ui-monospace, "Cascadia Code", Consolas, monospace;
