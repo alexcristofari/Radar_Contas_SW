@@ -5,7 +5,7 @@
     "region": "BR",
     "default_currency": "BRL",
     "enabled": true,
-    "max_scrolls": 36
+    "max_scrolls": 50
   },
   {
     "name": "FB LATAM ES/EN (9.5k)",
@@ -13,7 +13,7 @@
     "region": "LATAM",
     "default_currency": "USD",
     "enabled": true,
-    "max_scrolls": 24
+    "max_scrolls": 32
   },
   {
     "name": "FB LATAM V/C Latinos (5k)",
@@ -21,7 +21,7 @@
     "region": "LATAM",
     "default_currency": "USD",
     "enabled": true,
-    "max_scrolls": 20
+    "max_scrolls": 26
   },
   {
     "name": "FB LATAM Venta/Cambio (1.8k)",
@@ -29,7 +29,7 @@
     "region": "LATAM",
     "default_currency": "USD",
     "enabled": true,
-    "max_scrolls": 16
+    "max_scrolls": 22
   },
   {
     "name": "FB LATAM México (1.5k)",

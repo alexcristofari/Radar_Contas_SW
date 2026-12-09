@@ -21,12 +21,25 @@ BUY_ONLY_RE = re.compile(
     r"^[\*\s•_-]*(?:compro|combro\b|como\s+acc\b|procuro|busco|se\s+busca|wanted|wtb|lf\s+|looking\s+for|comprando\b|"
     r"galera\s+estou\s+procurando|estou\s+procurando\s+conta|"
     r"alguma\s+acc|algu[eé]m\s+(?:com\s+(?:acc|conta)|vendendo)|alguien\s+(?:vende|con\s+cuenta|que\s+tenga\s+(?:una\s+)?cuenta)|"
-    r"cade\s|cad[eê]\s|c>\s+|vaga\s+dispon[ií]vel|vendid[ao]|sold\b|conta\s+\d+\s+vendida|\d+\s+fotos$|boa\s+noite|bom\s+dia|algu[eé]m\s+revendedor)",
+    r"cade\s|cad[eê]\s|c>\s+|vaga\s+dispon[ií]vel|algu[eé]m\s+revendedor)",
+    re.I,
+)
+SOLD_CHUNK_RE = re.compile(
+    r"^[\*\s•_-]*(?:vendid[ao]\b|sold\b|conta\s+\d+\s+vendida|\d+\s+fotos$)",
+    re.I,
+)
+GREETING_LINE_RE = re.compile(
+    r"^(?:[\*\s•_-]*(?:bom\s+dia|boa\s+tarde|boa\s+noite|ol[aá]|oi|salve|fala\s+(?:galera|pessoal)|hola|buenas)[^\n]{0,40})$",
+    re.I,
+)
+GREETING_PREFIX_RE = re.compile(
+    r"^[\*\s•_-]*(?:bom\s+dia|boa\s+tarde|boa\s+noite|ol[aá]|oi|salve|fala\s+(?:galera|pessoal)|hola|buenas)"
+    r"(?:\s+(?:galera|pessoal|rapaziada|amigos|povo|gente|a\s+todos))?[\s,!.:;\-–—]*",
     re.I,
 )
 URL_RE = re.compile(r"https?://\S+", re.I)
 SALE_SIGNAL_RE = re.compile(
-    r"(?:\bvendo\b|\bventa\b|\bvalor\b|\bprecio\b|r\$|\+\s*mid|\blds?\b|\blnds?\b|\bnat\s*5\b|\bglobal\b|\beuropa\b|\basia\b|"
+    r"(?:\bvendo\b|\bvenda\b|\bsell\b|\bwts\b|\bdesapeg[ao]\b|\bventa\b|\bvalor\b|\bprecio\b|r\$|\+\s*mid|\blds?\b|\blnds?\b|\bnat\s*5\b|\bglobal\b|\beuropa\b|\basia\b|"
     r"\bswift\b|\bvio\b|\bmxn\b|\bcop\b|\bclp\b|\bars\b|\busd\b|\busdt\b|\bpaypal\b|\bbinance\b|imgur\.com|photos\.app\.goo\.gl|\bconta\b|\bcuenta\b|\bacc\b)",
     re.I,
 )
@@ -37,14 +50,17 @@ LD_LEXICON_RE = re.compile(
     r"\b(?:lucifer|l[uú]cifer|luci|giana|ragdoll|ragdol|nepthys|nephtys|nepth|nepht|nephs|asima|[áa]sima|lora|nicki|nicky|"
     r"tian\s*lang|tinalang|yeonhong|yehong|zerath|maximillian|maximilian|maxmillian|maxi|maxxi|kovarci|velaska|valeska|veronica|ver[ôo]nica|"
     r"giselle|valantis|ongyouki|talisman|talism[aã]|narsha|nasha|wedjat|wedjet|julianne|juliane|juliene|han|zeratu|zaratu|shun|"
-    r"sylvia|silvia|kiki|mi\s*ying|miying|beelzebub|belzebu|belzebub|isis|akroma|eleanor|cadiz|oberon|trinity|"
+    r"sylvia|silvia|kiki|mi\s*ying|miying|beelzebub|belzebu|belzebub|beelz|isis|akroma|eleanor|cadiz|oberon|trinity|"
     r"vancliffe|fanclive|eludia|douman|daniel|groa|n1x|ritsu|seimei|pater|patter|gojo|goju|frieren|freiren|tanjiro|tangiro|craig|nyx|laima|"
     r"woonsa|wonsa|celia|c[eé]lia|shan|geldnir|hanwul|hanwull|nigong|manannan|mannanan|thebae|shazam|jessica|jessika|"
     r"j[eé]ssica|dyeus|destiny|jagger|jager|sigrid|light\s*painter|pintor\s*de\s*luz|elena|elenoa|vivachel|vivanchel|vichachel|"
     r"leona|gandalf|gandolf|zenisek|kiara|dorothy|doroty|mortera|craka|cracka|arta|artamiel|fermion|bella|drakar|maya|lydia|"
     r"benedict|xiana|gurkha|rahul|sallah|herteit|hertheit|audrey|noctaris|drakan|euldong|devaraja|devajara|wolyung|wollyung|"
     r"alexandra|pontos|grogen|tetsuya|nobara|nezuko|hwoarang|birgitta|cristina|panda\s*dark|biscoito|actaeon|hilda|aayan|"
-    r"liliana|taebaek|lilliana|rick|valdemar|inosuke|itadori|zenitsu|hyllus|sasha|shasha|ella|christine|jaara|besouro|yin\s*yang)\b",
+    r"liliana|taebaek|lilliana|rick|valdemar|inosuke|itadori|zenitsu|hyllus|sasha|shasha|ella|christine|jaara|besouro|yin\s*yang|"
+    r"aragorn|legolas|frodo|sauron|gollum|fern|stark|jin|nina|paul|eivor|ezio|bayek|kassandra|altair|triss|geralt|ciri|yennefer|"
+    r"megumi|yuji|sukuna|ryu|bison|chun\s*li|son\s*(?:zhang|shang)\s*lao|qitian\s*dasheng|jackson|ariana|berghild|ashour|"
+    r"dark\s*hacker|light\s*hacker|hacker\s*(?:light|dark)|devil\s*maiden|puppet(?:eer)?)\b",
     re.I,
 )
 
@@ -454,12 +470,14 @@ def parse_price_and_lang(
         r"([\d.,]+)\s*(k)?\s*(?:\+|,|mais)\s*(?:MID|MM)\b",
         r"(?:^|\n)\s*([\d.,]+)\s*(k)?\s*$",
     )
-    for pat in price_pats:
+    for idx_pat, pat in enumerate(price_pats):
+        is_isolated_line_pat = (idx_pat == len(price_pats) - 1)
+        min_v = 60 if is_isolated_line_pat else 15
         for m in re.finditer(pat, chunk, re.I | re.M):
             raw = m.group(1)
             kflag = m.group(2) if (m.lastindex and m.lastindex >= 2) else None
             val = _num_br(raw, kflag=bool(kflag))
-            if val is None or not (15 <= val <= 100000):
+            if val is None or not (min_v <= val <= 100000):
                 continue
             ls = chunk.rfind("\n", 0, m.start()) + 1
             le = chunk.find("\n", m.end())
@@ -497,8 +515,10 @@ def parse_server(chunk: str) -> str:
 
 
 def parse_qtd_lds(chunk: str) -> int | None:
+    partial_fallback: int | None = None
     for idx, pat in enumerate((
         r"(?:\+\s*)?(\d{1,2})\s*(?:NATURAIS\s+L&?N?DS?|NAT\s*5?\s*L&?N?D'?S?5?|LD\s*NAT\s*5|L&?N?D'?S?5?|LNDS?|DLs?|DL)\b",
+        r"\b(\d{1,2})\s*x\s*l&?n?d'?s?5?\b",
         r"\*\s*0?(\d{1,2})\s+Nat5\s+L&?N?D",
         r"Monstros\s+L&?N?D\s*\((\d{1,2})\)",
     )):
@@ -509,14 +529,20 @@ def parse_qtd_lds(chunk: str) -> int | None:
             if SCROLL_RESOURCE_RE.search(full_line):
                 # Evita confundir "20 LDs" (pergaminhos LD na sumonada) com 20 monstros Nat5 LD
                 continue
+            v = int(m.group(1))
             if idx == 0:
                 before_on_line = chunk[line_start:m.start()]
                 if (m.group(0).lstrip().startswith("+") or re.search(r"\+\s*$", before_on_line)) and LD_LEXICON_RE.search(before_on_line):
-                    # Evita confundir soma parcial (ex: "Velaska + Lucifer + 4 LDs") com total de LDs
+                    # Soma parcial explícita: ex. "DESAPEGO GIANA + 2 LDS" -> 1 + 2 = 3; "Velaska + Lucifer + 4 LDs" -> 2 + 4 = 6
+                    n_before = len({x.group(0).lower() for x in LD_LEXICON_RE.finditer(before_on_line)})
+                    cand_sum = n_before + v
+                    if partial_fallback is None and 1 <= cand_sum <= 40:
+                        partial_fallback = cand_sum
                     continue
-            v = int(m.group(1))
             if 0 <= v <= 40:
                 return v
+    if partial_fallback is not None:
+        return partial_fallback
     low = chunk.lower()
     if "nove naturais lds" in low or re.search(r"\bnove\s+l&?n?ds?\b", low):
         return 9
@@ -528,6 +554,10 @@ def parse_qtd_lds(chunk: str) -> int | None:
         return 6
     if re.search(r"\bcinco\s+l&?n?ds?\b", low):
         return 5
+    if re.search(r"\bquatro\s+l&?n?ds?\b", low):
+        return 4
+    if re.search(r"\btr[eê]s\s+l&?n?ds?\b", low):
+        return 3
     if "sem nat ld" in low or "sem ld" in low:
         return 0
     if "quad ld" in low or "quadra ld" in low:
@@ -602,8 +632,15 @@ def normalize_records_with_quarantine(
         text = (item.get("texto_completo") or item.get("text") or "").strip()
         if not text:
             continue
-        first_line = text.splitlines()[0].strip()
-        if BUY_ONLY_RE.match(first_line) or BUY_ONLY_RE.match(text):
+        has_images = bool(item.get("has_images"))
+        raw_lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+        idx_first = 0
+        while idx_first < len(raw_lines) and GREETING_LINE_RE.match(raw_lines[idx_first]) and not BUY_ONLY_RE.match(raw_lines[idx_first]) and not BUY_ONLY_RE.match(GREETING_PREFIX_RE.sub("", raw_lines[idx_first])):
+            idx_first += 1
+        first_line = raw_lines[idx_first] if idx_first < len(raw_lines) else raw_lines[0]
+        first_clean = GREETING_PREFIX_RE.sub("", first_line).strip() or first_line
+        text_clean = GREETING_PREFIX_RE.sub("", "\n".join(raw_lines[idx_first:])).strip() or text
+        if BUY_ONLY_RE.match(first_line) or BUY_ONLY_RE.match(first_clean) or BUY_ONLY_RE.match(text) or BUY_ONLY_RE.match(text_clean):
             continue
         ext_links = item.get("links_extras") or item.get("external_links") or []
         base_link = (item.get("link_post") or "").strip()
@@ -612,11 +649,21 @@ def normalize_records_with_quarantine(
         def_cur = str(item.get("default_currency") or ("BRL" if region == "BR" else "USD")).upper()
 
         for ch in split_offers(text, is_fb=is_fb, vendor=vendedor):
+            # Remove linha inicial de item já vendido quando há outra oferta abaixo (ex: "Conta 1 vendida!\n\nConta 2: ...")
+            ch_lines = ch.splitlines()
+            while len(ch_lines) > 1 and re.match(r"^[\*\s•_-]*(?:conta|acc|cuenta)\s*#?\s*\d+\s*vendid[ao]\b", ch_lines[0].strip(), re.I):
+                ch_lines.pop(0)
+            ch = "\n".join(ch_lines).strip()
             low = ch.lower().strip()
-            if not low or len(low) < 12 or BUY_ONLY_RE.match(low) or "algum revendedor" in low:
+            if not low:
+                continue
+            ch_lines_clean = [ln.strip() for ln in ch.splitlines() if ln.strip()]
+            ch_no_greet = GREETING_PREFIX_RE.sub("", ch).strip() or ch
+            ch_first = GREETING_PREFIX_RE.sub("", ch_lines_clean[0]).strip() if ch_lines_clean else low
+            if BUY_ONLY_RE.match(low) or BUY_ONLY_RE.match(ch_no_greet) or BUY_ONLY_RE.match(ch_first) or SOLD_CHUNK_RE.match(low) or "algum revendedor" in low:
                 continue
             if re.match(r"^(?:troco|trocando|cambio|intercambio)\b", low) and not re.search(
-                r"(?:vendo|venta|valor|precio|r\$|\+\s*mid|\bpix\b|\bpasso\b|\bfa[cç]o\b|\breais\b|\bmxn\b|\bcop\b|\bclp\b|\bars\b|\busd\b|aceito\s+ofertas?\s+pra\s+venda)",
+                r"(?:vendo|venda|vendendo|venta|sell|sale|wts|s\s*/\s*t|t\s*/\s*s|desapeg[ao]|valor|pre[çc]o|precio|r\$|\$\s*\d|\+\s*mid|\bpix\b|\bpasso\b|\bfa[cç]o\b|\breais\b|\bbrl\b|\bmxn\b|\bcop\b|\bclp\b|\bars\b|\busd\b|\busdt\b|aceito\s+ofertas?\s+pra\s+venda)",
                 low,
             ):
                 continue
@@ -635,6 +682,9 @@ def normalize_records_with_quarantine(
                 distinct_names = {m.group(0).lower() for m in LD_LEXICON_RE.finditer(ch)}
                 if (preco_brl is not None and preco_brl < qtd_lds * 150) and len(distinct_names) < 5:
                     qtd_lds = None
+            has_short_signal = bool(has_images or preco_brl is not None or qtd_lds is not None or album or LD_LEXICON_RE.search(ch))
+            if len(low) < 6 or (len(low) < 12 and not has_short_signal):
+                continue
             lds_text = extract_lds(ch, qtd_lds)
             has_open_plus = bool(
                 re.search(r"(?:\+\s*friends?|\band\s+friends?|\be\s+companhia|\be\s+amigos|\+\s*etc\b|\+\s*(?:\d+\s+)?l&?n?ds?\b)", ch, re.I)
@@ -658,11 +708,12 @@ def normalize_records_with_quarantine(
 
             if qtd_lds is None and preco_brl is None and not album and not foreign:
                 stripped = ch.strip()
+                min_q_len = 8 if (is_fb and has_images) else 25
                 if (
-                    len(stripped) >= 25
+                    len(stripped) >= min_q_len
                     and not SHORT_QUESTION_NOISE_RE.match(stripped)
                     and not CHAT_NOISE_RE.search(stripped)
-                    and (SALE_SIGNAL_RE.search(ch) or LD_LEXICON_RE.search(ch))
+                    and (SALE_SIGNAL_RE.search(ch) or LD_LEXICON_RE.search(ch) or (is_fb and has_images and re.search(r"\b(?:desapeg|chama|pv|inbox|dm|off)\b", ch, re.I)))
                 ):
                     quarantined.append({
                         "origem": origem,

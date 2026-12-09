@@ -96,7 +96,7 @@ def main() -> None:
     parser.add_argument("--incremental", action="store_true", help="Ativa modo incremental (padrão).")
     parser.add_argument("--full", action="store_true", help="Desativa modo incremental nesta execução.")
     parser.add_argument("--wpp-hours", type=int, default=18, help="Janela em horas para o WhatsApp.")
-    parser.add_argument("--fb-hours", type=int, default=12, help="Janela em horas para o Facebook.")
+    parser.add_argument("--fb-hours", type=int, default=24, help="Janela em horas para o Facebook.")
     parser.add_argument("--no-notify", action="store_true", help="Não enviar alertas nem Discord.")
     parser.add_argument("--no-auth-discord", action="store_true", help="Não enviar aviso de sessão expirada ao Discord.")
     args = parser.parse_args()

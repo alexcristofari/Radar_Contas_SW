@@ -61,6 +61,7 @@ def _read_status() -> dict:
         "total_expiradas": None,
         "wpp_last_scan": None,
         "fb_last_scan": None,
+        "fb_last_timings": None,
         "autodeploy_last_run": None,
         "meu_estoque_ativas": 0,
         "meu_estoque_vendidas": 0,
@@ -88,6 +89,12 @@ def _read_status() -> dict:
                     info["wpp_last_scan"] = rows.get("wpp_last_scan_ts")
                     info["wpp_live_heartbeat"] = rows.get("wpp_live_heartbeat")
                     info["fb_last_scan"] = rows.get("fb_last_scan_ts")
+                    raw_fb_t = rows.get("fb_last_timings")
+                    if raw_fb_t:
+                        try:
+                            info["fb_last_timings"] = json.loads(raw_fb_t)
+                        except Exception:
+                            info["fb_last_timings"] = raw_fb_t
                     raw_deploy = rows.get("autodeploy_last_run")
                     if raw_deploy:
                         try:

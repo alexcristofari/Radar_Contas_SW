@@ -235,14 +235,15 @@ def _extract_visible_posts(page) -> list[dict]:
         const relTimeRe = /^(?:agora|just now|ontem|yesterday|\\d+\\s*(?:min|m|h|hr|hrs|d|sem|w)\\b|há\\s+)/i;
         for (const [domIdx, el] of nodes.entries()) {
             const rawText = (el.innerText || '').trim();
-            if (!rawText || rawText.length < 25) continue;
+            const hasImages = el.querySelectorAll('img[src*="scontent"], img[src*="fbcdn"]').length > 0;
+            if (!rawText || rawText.length < (hasImages ? 4 : 8)) continue;
             if (el.getAttribute('aria-hidden') === 'true') continue;
             if (/^classificar feed do grupo/i.test(rawText)) continue;
 
-            // Tenta expandir "Ver mais" / "See more" antes de capturar o texto
+            // Tenta expandir "Ver mais" / "Ver más" / "See more" antes de capturar o texto
             for (const btn of el.querySelectorAll('[role="button"], div[tabindex="0"], span[role="button"]')) {
                 const bt = (btn.innerText || '').trim().toLowerCase();
-                if (bt === 'ver mais' || bt === 'see more') {
+                if (/^(?:ver\\s+m[aá]is|ver\\s+m[aá]s|see\\s+more|ler\\s+mais|read\\s+more)\\b/i.test(bt)) {
                     try { btn.click(); } catch (e) {}
                 }
             }
@@ -322,6 +323,7 @@ def _extract_visible_posts(page) -> list[dict]:
                 texto_completo: fullText,
                 links_extras: extras,
                 is_pinned: isPinned,
+                has_images: hasImages,
             });
         }
         return results;
@@ -386,10 +388,12 @@ def _scan_single_group(
 
     time.sleep(1.5)
     sort_status = _ensure_newest_sort(page)
+    is_chronological = sort_status in ("already_newest", "switched_newest")
 
     collected: list[dict] = []
     seen_keys: set[str] = set()
     known_streak = 0
+    old_streak = 0
     no_new_scrolls = 0
     non_pinned_seen = 0
     scrolls_used = 0
@@ -404,7 +408,10 @@ def _scan_single_group(
         should_stop = False
         for raw in batch:
             clean_text = _clean_fb_text(raw.get("texto_completo") or "")
-            if len(clean_text) < 20:
+            has_images = bool(raw.get("has_images"))
+            if len(clean_text) < 6 or (
+                len(clean_text) < 12 and not has_images and not re.search(r"\d|\bld\b|\bnat\b", clean_text, re.I)
+            ):
                 continue
             clean_link = _clean_fb_link(raw.get("link_post") or "")
             if not clean_link and isinstance(raw.get("dom_idx"), int):
@@ -432,13 +439,15 @@ def _scan_single_group(
                 is_known = bool((clean_link and clean_link in known_links) or album_hit or sig_hit)
                 if is_known:
                     known_streak += 1
-                    if incremental and known_streak >= 3:
-                        stop_reason = "known_posts"
-                        should_stop = True
-                        break
-                    continue
-                known_streak = 0
-                if non_pinned_seen > 4 and age_h is not None and age_h > effective_hours:
+                else:
+                    known_streak = 0
+
+                if age_h is not None and age_h > effective_hours:
+                    old_streak += 1
+                elif age_h is not None:
+                    old_streak = 0
+
+                if is_chronological and non_pinned_seen > 8 and old_streak >= 3:
                     stop_reason = "hours_cutoff"
                     should_stop = True
                     break
@@ -452,7 +461,12 @@ def _scan_single_group(
                 "link_post": clean_link,
                 "texto_completo": clean_text,
                 "links_extras": extras,
+                "has_images": has_images,
             })
+            if not is_pinned and is_chronological and incremental and known_streak >= 10:
+                stop_reason = "known_posts"
+                should_stop = True
+                break
             if len(collected) >= max_posts:
                 stop_reason = "max_posts"
                 should_stop = True
@@ -461,13 +475,13 @@ def _scan_single_group(
         if should_stop:
             break
         no_new_scrolls = 0 if added_this_round > 0 else (no_new_scrolls + 1)
-        if no_new_scrolls >= 5:
+        if no_new_scrolls >= 6:
             stop_reason = "feed_end"
             break
 
         scrolls_used += 1
-        page.evaluate("window.scrollBy(0, 650)")
-        time.sleep(0.9)
+        page.evaluate("window.scrollBy(0, 820)")
+        time.sleep(0.85)
 
     metric = {
         "name": gname,
@@ -508,7 +522,7 @@ def run_scan(
             try:
                 last_dt = datetime.strptime(last_ts_str, "%Y-%m-%d %H:%M:%S")
                 gap_h = max(0.0, (datetime.now() - last_dt).total_seconds() / 3600.0)
-                effective_hours = min(float(hours), max(3.0, gap_h + 1.5))
+                effective_hours = min(float(hours), max(10.0, gap_h + 2.0))
             except ValueError:
                 pass
 
@@ -660,8 +674,8 @@ def main() -> None:
     parser.add_argument("--max-checks", type=int, default=25, help="Limite de posts para checar no --check-sold.")
     parser.add_argument("--group-url", default="", help="URL única de grupo (sobrescreve fb_groups.json).")
     parser.add_argument("--groups-file", default=str(DEFAULT_GROUPS_FILE), help="JSON com lista de grupos BR/LATAM.")
-    parser.add_argument("--hours", type=int, default=12, help="Janela máxima em horas.")
-    parser.add_argument("--max-posts", type=int, default=45, help="Limite máximo de posts por grupo.")
+    parser.add_argument("--hours", type=int, default=24, help="Janela máxima em horas.")
+    parser.add_argument("--max-posts", type=int, default=80, help="Limite máximo de posts por grupo.")
     parser.add_argument("--db", default=str(DEFAULT_DB), help="Caminho do banco SQLite.")
     parser.add_argument("--output", default=str(DEFAULT_OUT), help="JSON de saída.")
     parser.add_argument("--incremental", action="store_true", help="Para ao encontrar posts seguidos já salvos no SQLite.")
