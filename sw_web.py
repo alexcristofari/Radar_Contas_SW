@@ -1,10 +1,12 @@
 """Mini servidor HTTP local (somente leitura) para acessar radar_sw.html e Excel na rede Wi-Fi."""
 
 import argparse
+import ctypes
 import json
 import sqlite3
 import subprocess
 import sys
+import threading
 from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -397,12 +399,48 @@ class RadarWebHandler(BaseHTTPRequestHandler):
         self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
 
 
+def _start_windows_keep_awake():
+    """Impede o Windows de entrar em suspensão enquanto o servidor estiver ativo (sem travar a tela)."""
+    if sys.platform != "win32":
+        return lambda: None
+    es_continuous = 0x80000000
+    es_system_required = 0x00000001
+    flags = es_continuous | es_system_required
+    try:
+        k32 = ctypes.windll.kernel32
+        k32.SetThreadExecutionState(flags)
+    except Exception:
+        return lambda: None
+
+    stop_evt = threading.Event()
+
+    def _keep_loop() -> None:
+        while not stop_evt.wait(60.0):
+            try:
+                k32.SetThreadExecutionState(flags)
+            except Exception:
+                break
+
+    th = threading.Thread(target=_keep_loop, name="sw_keep_awake", daemon=True)
+    th.start()
+
+    def _stop() -> None:
+        stop_evt.set()
+        try:
+            k32.SetThreadExecutionState(es_continuous)
+        except Exception:
+            pass
+
+    return _stop
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Servidor HTTP local somente leitura do Radar SW.")
     parser.add_argument("--host", default="0.0.0.0", help="Endereço de bind (padrão: 0.0.0.0).")
     parser.add_argument("--port", type=int, default=8080, help="Porta HTTP (padrão: 8080).")
     args = parser.parse_args()
 
+    stop_keep_awake = _start_windows_keep_awake()
     httpd = ThreadingHTTPServer((args.host, args.port), RadarWebHandler)
     try:
         httpd.serve_forever()
@@ -410,6 +448,7 @@ def main() -> None:
         pass
     finally:
         httpd.server_close()
+        stop_keep_awake()
 
 
 if __name__ == "__main__":
