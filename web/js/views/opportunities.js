@@ -22,7 +22,7 @@ export function createOppState() {
   return {
     preset: "recent",
     sort: "recent",
-    rmode: "added",
+    rmode: "seen",
     window: "all",
     srv: "",
     lds: "",
@@ -169,7 +169,7 @@ export function renderOpportunities(root, payload, st, searchQuery, handlers) {
       <div class="stat-card">
         <div class="stat-label">Descobertas recentes (6h / 24h)</div>
         <div class="stat-value" style="color:var(--sem-profit)">${news6h} <span class="muted" style="font-size:13px;font-weight:500">/ ${k.added_24h ?? 0} em 24h</span></div>
-        <div class="stat-note">${k.total ?? 0} ativas monitoradas (&le; 72h)</div>
+        <div class="stat-note">${k.total ?? 0} ativas monitoradas (&le; 7d)</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">Alvos no Orçamento (&le; R$ 1.000)</div>
@@ -190,8 +190,8 @@ export function renderOpportunities(root, payload, st, searchQuery, handlers) {
         ${WINDOWS.map(w => `<button class="pill ${st.window === w.v ? "active" : ""}" data-win="${w.v}" type="button">${esc(w.lbl)}</button>`).join("")}
       </div>
       <div class="toolbar-group">
-        <button class="pill ${st.rmode === "added" ? "active" : ""}" data-rmode="added" type="button">Descobertas</button>
-        <button class="pill ${st.rmode === "seen" ? "active" : ""}" data-rmode="seen" type="button">Reposts</button>
+        <button class="pill ${st.rmode === "seen" ? "active" : ""}" data-rmode="seen" type="button">Recentes + Reposts</button>
+        <button class="pill ${st.rmode === "added" ? "active" : ""}" data-rmode="added" type="button">Só Inéditas</button>
         <button class="btn btn-sm ${advCount ? "btn-primary" : ""}" id="btn-adv-filters" type="button">${ico("sliders", 14)} Filtros${advCount ? ` (${advCount})` : ""}</button>
       </div>
 

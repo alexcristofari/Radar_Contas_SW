@@ -278,7 +278,7 @@ HTML_TEMPLATE = """<!doctype html>
       <button class="view-tab" data-view="focus" type="button">🎯 Foco 5–8+ LDs (<span id="tab-focus-cnt">0</span>)</button>
       <button class="view-tab" data-view="all" type="button">📊 Todas as Contas (<span id="tab-all-cnt">0</span>)</button>
       <button class="view-tab" data-view="sold" type="button">✅ Vendidas (<span id="tab-sold-cnt">0</span>)</button>
-      <button class="view-tab" data-view="expired" type="button">⏳ Expiradas (&gt;3d) (<span id="tab-exp-cnt">0</span>)</button>
+      <button class="view-tab" data-view="expired" type="button">⏳ Expiradas (&gt;7d) (<span id="tab-exp-cnt">0</span>)</button>
       <button class="view-tab" data-view="inventory" type="button">💼 Meu Estoque (<span id="tab-inv-cnt">0</span>)</button>
     </div>
     <div class="sec-head">
@@ -662,7 +662,7 @@ function setView(v, autoRender = true) {
   } else if (v === "expired") {
     state.sort = "recent";
     document.getElementById("sort").value = "recent";
-    document.getElementById("view-heading").textContent = "Contas Expiradas (>3 dias sem reaparecer — não poluem Vendidas P50)";
+    document.getElementById("view-heading").textContent = "Contas Expiradas (>7 dias sem reaparecer — não poluem Vendidas P50)";
   } else {
     if (state.sort === "recent" || state.sort === "roi_combo") {
       state.sort = "pct";
@@ -798,7 +798,7 @@ function renderAccounts() {
     const copyBtn = isWpp ? `<button class="act-btn" type="button" onclick="event.stopPropagation();copyWppQuery(${a.id},this)" title="Copiar trecho para buscar na lupa do grupo">📋</button>` : "";
     const invBtn = a.status !== "vendido" ? `<button class="act-btn" type="button" onclick="event.stopPropagation();prefillInventoryFromRadar(${a.id})" title="Cadastrar em Meu Estoque">💼</button>` : "";
     const openBtn = link ? `<a class="open-link" href="${esc(link)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Abrir</a>` : "";
-    const badgeLbl = a.status === "vendido" ? "✅ Vendida" : a.status === "expirado" ? "⏳ Expirada (>3d)" : a.badge;
+    const badgeLbl = a.status === "vendido" ? "✅ Vendida" : a.status === "expirado" ? "⏳ Expirada (>7d)" : a.badge;
     return `<tr>
       <td><span class="badge ${tierBadgeClass(a.alert_tier)}">${esc(badgeLbl)}</span>${newTag}</td>
       <td>${esc(a.srv_norm)}</td>

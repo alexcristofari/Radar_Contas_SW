@@ -706,7 +706,7 @@ def reopen_account(conn: sqlite3.Connection, anuncio_id: int) -> bool:
     return cur.rowcount > 0
 
 
-def expire_stale_accounts(conn: sqlite3.Connection, stale_hours: int = 72) -> int:
+def expire_stale_accounts(conn: sqlite3.Connection, stale_hours: int = 168) -> int:
     """Move contas ativas que não reaparecem há >= stale_hours para status='expirado' sem poluir vendidas."""
     cutoff = datetime.now() - timedelta(hours=max(1, int(stale_hours)))
     rows = conn.execute("SELECT id, ultima_vez_visto, primeira_vez_visto FROM anuncios WHERE status='ativo'").fetchall()
@@ -717,9 +717,11 @@ def expire_stale_accounts(conn: sqlite3.Connection, stale_hours: int = 72) -> in
             to_expire.append(int(r["id"]))
     if not to_expire:
         return 0
+    days = max(1, round(int(stale_hours) / 24))
+    motivo = f"expirado_{days}d"
     conn.executemany(
-        "UPDATE anuncios SET status='expirado', vendido_motivo='expirado_3d' WHERE id=? AND status='ativo'",
-        [(aid,) for aid in to_expire],
+        "UPDATE anuncios SET status='expirado', vendido_motivo=? WHERE id=? AND status='ativo'",
+        [(motivo, aid) for aid in to_expire],
     )
     conn.commit()
     return len(to_expire)
@@ -2011,7 +2013,9 @@ def get_calibrated_floor_overrides(conn: sqlite3.Connection) -> dict[int, tuple[
 
 def compute_inventory_summary(conn: sqlite3.Connection, fx_rates: dict[str, float] | None = None) -> dict:
     """Calcula KPIs financeiros do Meu Estoque e faixas calibradas por vendas reais."""
-    items = list_inventory(conn, fx_rates=fx_rates)
+    rates = fx_rates or get_fx_rates(conn)
+    usd_brl = float(rates.get("USD", USD_TO_BRL))
+    items = list_inventory(conn, fx_rates=rates)
     ativos = [it for it in items if it.get("status") == "estoque"]
     vendidas = [it for it in items if it.get("status") == "vendida"]
 
@@ -2035,6 +2039,46 @@ def compute_inventory_summary(conn: sqlite3.Connection, fx_rates: dict[str, floa
         for q, pair in sorted(overrides.items())
     ]
 
+    sim_sell_all: dict[str, dict] = {}
+    for plat_key, plat_label, field, fee_pct in (
+        ("eldorado", "Eldorado", "preco_eldorado_usd", PLATFORM_FEES["Eldorado"]),
+        ("g2g", "G2G", "preco_g2g_usd", PLATFORM_FEES["G2G"]),
+        ("pa", "PlayerAuctions", "preco_pa_usd", PLATFORM_FEES["PlayerAuctions"]),
+    ):
+        gross_usd = 0.0
+        priced_count = 0
+        fallback_count = 0
+        for it in ativos:
+            own_p = to_num(it.get(field))
+            if own_p is not None and own_p > 0:
+                p_use = float(own_p)
+                priced_count += 1
+            else:
+                fb = to_num(it.get("preco_pa_usd")) or to_num(it.get("preco_eldorado_usd")) or to_num(it.get("preco_g2g_usd"))
+                if fb is not None and fb > 0:
+                    p_use = float(fb)
+                    priced_count += 1
+                    fallback_count += 1
+                else:
+                    p_use = 0.0
+            gross_usd += p_use
+        net_usd = round(gross_usd * (1.0 - fee_pct / 100.0), 2)
+        net_brl = round(net_usd * WITHDRAW_SPREAD_FACTOR * usd_brl)
+        profit_brl = round(net_brl - investido_estoque)
+        roi_pct = round((profit_brl / investido_estoque) * 100) if investido_estoque > 0 else None
+        sim_sell_all[plat_key] = {
+            "platform": plat_label,
+            "fee_pct": fee_pct,
+            "gross_usd": round(gross_usd, 2),
+            "net_usd": net_usd,
+            "net_brl": net_brl,
+            "profit_brl": profit_brl,
+            "roi_pct": roi_pct,
+            "priced_count": priced_count,
+            "fallback_count": fallback_count,
+            "total_cycle_profit_brl": round(profit_brl + lucro_realizado),
+        }
+
     return {
         "total_itens": len(items),
         "em_estoque": len(ativos),
@@ -2049,6 +2093,8 @@ def compute_inventory_summary(conn: sqlite3.Connection, fx_rates: dict[str, floa
         "lucro_realizado_brl": lucro_realizado,
         "roi_real_medio_pct": roi_real_medio,
         "giro_medio_dias": giro_medio,
+        "fx_usd": round(usd_brl, 2),
+        "sim_sell_all": sim_sell_all,
         "calibracao_por_ld": calibracao,
     }
 

@@ -310,12 +310,12 @@ def main() -> None:
                 if sent:
                     actions.append(f"Alerta Discord enviado ({key})")
 
-            # Expira anúncios sem reaparecer há >72h (sem contaminar vendidas)
-            exp_n = sw_db.expire_stale_accounts(conn, stale_hours=72)
+            # Expira anúncios sem reaparecer há >7 dias (sem contaminar vendidas)
+            exp_n = sw_db.expire_stale_accounts(conn, stale_hours=168)
             if exp_n > 0:
                 import sw_html
                 sw_html.export_html(conn, BASE_DIR / "radar_sw.html")
-                actions.append(f"Expiradas >72h: {exp_n}")
+                actions.append(f"Expiradas >7d: {exp_n}")
 
             # Verificação diária de anúncios apagados no Facebook (marca como vendido)
             today_s = datetime.now().strftime("%Y-%m-%d")

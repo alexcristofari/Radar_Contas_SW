@@ -34,6 +34,49 @@ function renderProfitChart(items) {
   `;
 }
 
+function renderSellAllSimulator(s) {
+  const sim = s.sim_sell_all;
+  if (!sim || !(s.em_estoque > 0)) return "";
+  const cards = ["eldorado", "g2g", "pa"].map(k => sim[k]).filter(Boolean);
+  if (!cards.length) return "";
+  const bestProfit = Math.max(...cards.map(c => Number(c.profit_brl ?? -1e9)));
+  const hasFallback = cards.some(c => (c.fallback_count || 0) > 0);
+  const bestCycle = Math.max(...cards.map(c => Number(c.total_cycle_profit_brl ?? 0)));
+  const costEst = Number(s.investido_estoque_brl || 0);
+  const fxStr = (s.fx_usd || 5.73).toFixed(2).replace(".", ",");
+
+  return `
+    <section class="drawer-section" id="inv-sell-all-sim" style="margin-bottom:14px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:9px">
+        <h3 class="drawer-sec-title" style="margin:0">Simulador: Se vender todo o estoque atual (${s.em_estoque} conta(s) &bull; custo ${fmtBRL(costEst)})</h3>
+        <span class="muted" style="font-size:11.5px">Ref. US$ 1 = R$ ${fxStr}</span>
+      </div>
+      <div class="sim-grid">
+        ${cards.map(c => {
+          const isBest = Number(c.profit_brl ?? -1e9) === bestProfit && bestProfit > 0;
+          const sign = (c.profit_brl || 0) >= 0 ? "+" : "";
+          const cls = (c.profit_brl || 0) >= 0 ? "roi-pos" : "roi-warn";
+          const postSkrill = c.platform === "Eldorado" ? Math.round((c.net_brl || 0) * 0.91 - costEst) : null;
+          return `
+            <div class="sim-cell ${isBest ? "best" : ""}">
+              <div class="muted" style="font-size:11px;font-weight:600">${esc(c.platform)} (${c.fee_pct}%)</div>
+              <div class="roi-main num ${cls}" style="font-size:15px;margin-top:2px">${sign}${fmtBRL(c.profit_brl)} (${c.roi_pct ?? 0}%)</div>
+              <div class="price-sub num">Líq. ${fmtBRL(c.net_brl)} &bull; Bruto ${fmtUSD(c.gross_usd)}</div>
+              ${postSkrill !== null ? `<div class="price-sub num">Pós-Skrill (~-9%): ${postSkrill >= 0 ? "+" : ""}${fmtBRL(postSkrill)}</div>` : ""}
+            </div>
+          `;
+        }).join("")}
+      </div>
+      ${(s.vendidas > 0 || hasFallback) ? `
+        <div class="muted" style="font-size:11.5px;margin-top:8px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px">
+          ${s.vendidas > 0 ? `<span>Ciclo completo (estoque + ${s.vendidas} vendida(s)): <strong style="color:var(--sem-profit)">+${fmtBRL(bestCycle)}</strong></span>` : ""}
+          ${hasFallback ? `<span>* Contas sem preço próprio em Eldorado/G2G usam o valor PA como base.</span>` : ""}
+        </div>
+      ` : ""}
+    </section>
+  `;
+}
+
 export function renderInventoryView(root, payload, invUiState, handlers) {
   const items = payload.inventory || [];
   const s = payload.inventory_summary || {};
@@ -76,6 +119,8 @@ export function renderInventoryView(root, payload, invUiState, handlers) {
         <div class="stat-note">Receita líq.: ${fmtBRL(s.receita_liquida_brl || 0)}</div>
       </div>
     </div>
+
+    ${renderSellAllSimulator(s)}
 
     ${renderProfitChart(items)}
 
