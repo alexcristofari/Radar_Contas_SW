@@ -96,6 +96,9 @@ def _read_status() -> dict:
                     rows = dict(cur.execute(f"SELECT {cols[0]}, {cols[1]} FROM radar_meta").fetchall())
                     info["wpp_last_scan"] = rows.get("wpp_last_scan_ts")
                     info["wpp_live_heartbeat"] = rows.get("wpp_live_heartbeat")
+                    info["wpp_live_status"] = rows.get("wpp_live_status")
+                    info["wpp_last_24h_sweep_ts"] = rows.get("wpp_last_24h_sweep_ts")
+                    info["wpp_sweep_24h_requested_at"] = rows.get("wpp_sweep_24h_requested_at")
                     info["fb_last_scan"] = rows.get("fb_last_scan_ts")
                     raw_fb_t = rows.get("fb_last_timings")
                     if raw_fb_t:
@@ -220,6 +223,7 @@ class RadarWebHandler(BaseHTTPRequestHandler):
             "/api/reopen",
             "/api/deploy",
             "/api/config/gemini",
+            "/api/wpp-sweep-24h",
             "/api/inventory/save",
             "/api/inventory/sell",
             "/api/inventory/delete",
@@ -260,6 +264,23 @@ class RadarWebHandler(BaseHTTPRequestHandler):
                 return
             _upsert_env_vars(BASE_DIR / ".env", {"GEMINI_API_KEY": api_key, "GEMINI_MODEL": model})
             self._send_json(HTTPStatus.OK, {"ok": True, "gemini_configured": True, "gemini_model": model})
+            return
+
+        if path == "/api/wpp-sweep-24h":
+            client_ip = (self.client_address[0] if self.client_address else "")
+            if not _is_lan_client(client_ip):
+                self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "lan_only"})
+                return
+            if not DB_PATH.exists():
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "db_missing"})
+                return
+            req_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            conn = sw_db.get_connection(DB_PATH)
+            try:
+                sw_db.set_meta(conn, "wpp_sweep_24h_requested_at", req_ts)
+            finally:
+                conn.close()
+            self._send_json(HTTPStatus.ACCEPTED, {"ok": True, "queued": True, "requested_at": req_ts})
             return
 
         if not DB_PATH.exists():

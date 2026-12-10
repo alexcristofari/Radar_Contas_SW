@@ -166,7 +166,43 @@ def _read_sidebar_state(page, target_groups: list[str]) -> dict[str, dict]:
     return out
 
 
-def _ingest_wpp_posts(all_posts: list[dict], group_metrics: list[dict], cutoff: datetime, t_total: float, no_notify: bool = False) -> None:
+def should_run_24h_sweep(now_dt: datetime, last_24h_date: str, last_24h_ts: str, requested_at: str) -> tuple[bool, str]:
+    """Decide se deve rodar auditoria completa de 24h (gatilho manual ou janela diária das 03h30)."""
+    req = (requested_at or "").strip()
+    l_ts = (last_24h_ts or "").strip()
+    if req and (not l_ts or req > l_ts):
+        return True, "manual"
+    today_str = now_dt.strftime("%Y-%m-%d")
+    in_daily_window = (now_dt.hour == 3 and now_dt.minute >= 30) or (now_dt.hour == 4)
+    if in_daily_window and (last_24h_date or "").strip() != today_str:
+        return True, "daily_0330"
+    return False, ""
+
+
+def _read_sweep_24h_meta() -> tuple[str, str, str]:
+    if not DEFAULT_DB.exists():
+        return "", "", ""
+    try:
+        conn = sw_db.get_connection(DEFAULT_DB)
+        try:
+            d = sw_db.get_meta(conn, "wpp_last_24h_sweep_date", "") or ""
+            ts = sw_db.get_meta(conn, "wpp_last_24h_sweep_ts", "") or ""
+            req = sw_db.get_meta(conn, "wpp_sweep_24h_requested_at", "") or ""
+            return d, ts, req
+        finally:
+            conn.close()
+    except Exception:
+        return "", "", ""
+
+
+def _ingest_wpp_posts(
+    all_posts: list[dict],
+    group_metrics: list[dict],
+    cutoff: datetime,
+    t_total: float,
+    no_notify: bool = False,
+    sweep_24h_reason: str = "",
+) -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     (DATA_DIR / "sw_wpp_raw.json").write_text(json.dumps(all_posts, ensure_ascii=False, indent=2), encoding="utf-8")
     norm, quarantined = sw_parser.normalize_records_with_quarantine(all_posts, source="whatsapp")
@@ -189,9 +225,14 @@ def _ingest_wpp_posts(all_posts: list[dict], group_metrics: list[dict], cutoff: 
             now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             sw_db.set_meta(conn, "wpp_last_scan_ts", now_s)
             sw_db.set_meta(conn, "wpp_live_heartbeat", now_s)
+            sw_db.set_meta(conn, "wpp_live_status", "ready")
+            if sweep_24h_reason:
+                sw_db.set_meta(conn, "wpp_last_24h_sweep_ts", now_s)
+                sw_db.set_meta(conn, "wpp_last_24h_sweep_date", datetime.now().strftime("%Y-%m-%d"))
+                sw_db.set_meta(conn, "wpp_sweep_24h_requested_at", "")
             sw_db.set_meta(conn, "wpp_last_timings", json.dumps({
                 "ts": now_s,
-                "mode": "live",
+                "mode": f"sweep_24h:{sweep_24h_reason}" if sweep_24h_reason else "live",
                 "cutoff": cutoff.strftime("%d/%m %H:%M"),
                 "t_boot": 0.0,
                 "t_total": t_total,
@@ -211,8 +252,9 @@ def _ingest_wpp_posts(all_posts: list[dict], group_metrics: list[dict], cutoff: 
                     dres = sw_discord.dispatch_pending(conn, webhook_url)
                     if dres["sent"] > 0:
                         d_txt = f" | Discord={dres['sent']} (Urg={dres['urgent']}, Sil={dres['silent']})"
+            prefix_log = f"WPP_LIVE_SWEEP_24H reason={sweep_24h_reason}" if sweep_24h_reason else "WPP_LIVE_SCAN"
             _log(
-                f"WPP_LIVE_SCAN blocos={len(all_posts)} norm={len(norm)} add={res['added']} "
+                f"{prefix_log} blocos={len(all_posts)} norm={len(norm)} add={res['added']} "
                 f"merged={res['merged']} drops={res['price_drops']} quar=+{q_added} "
                 f"total={res['total']} t={t_total:.1f}s{d_txt}"
             )
@@ -318,7 +360,9 @@ def run_daemon(poll_seconds: int = 35, full_sweep_minutes: int = 15, recycle_hou
                         sw_whatsapp._dismiss_blocking_dialogs(page)
                         sidebar = _read_sidebar_state(page, WPP_GROUPS)
 
-                        do_full = (last_full_sweep == 0.0) or ((now_t - last_full_sweep) >= (full_sweep_minutes * 60))
+                        last_24d, last_24ts, req_24 = _read_sweep_24h_meta()
+                        do_24h, reason_24h = should_run_24h_sweep(datetime.now(), last_24d, last_24ts, req_24)
+                        do_full = do_24h or (last_full_sweep == 0.0) or ((now_t - last_full_sweep) >= (full_sweep_minutes * 60))
                         dirty_groups: list[str] = []
                         if do_full:
                             dirty_groups = list(WPP_GROUPS)
@@ -334,8 +378,12 @@ def run_daemon(poll_seconds: int = 35, full_sweep_minutes: int = 15, recycle_hou
                         if dirty_groups:
                             t0 = time.perf_counter()
                             now_dt = datetime.now()
+                            if do_24h:
+                                cutoff = now_dt - timedelta(hours=24)
+                                max_scrolls = 55
+                                _update_heartbeat(f"sweep_24h:{reason_24h}")
                             # Na 1ª varredura do boot usa janela elástica do DB; nos ticks ao vivo usa 50 min
-                            if last_full_sweep == 0.0 and DEFAULT_DB.exists():
+                            elif last_full_sweep == 0.0 and DEFAULT_DB.exists():
                                 conn = sw_db.get_connection(DEFAULT_DB)
                                 last_ts_s = sw_db.get_meta(conn, "wpp_last_scan_ts")
                                 conn.close()
@@ -380,8 +428,15 @@ def run_daemon(poll_seconds: int = 35, full_sweep_minutes: int = 15, recycle_hou
                                 last_sigs[g] = info["sig"]
 
                             t_total = round(time.perf_counter() - t0, 2)
-                            _ingest_wpp_posts(all_posts, metrics, cutoff, t_total, no_notify=no_notify)
-                            if do_full:
+                            _ingest_wpp_posts(
+                                all_posts,
+                                metrics,
+                                cutoff,
+                                t_total,
+                                no_notify=no_notify,
+                                sweep_24h_reason=reason_24h if do_24h else "",
+                            )
+                            if do_full or do_24h:
                                 last_full_sweep = time.time()
                             last_hb = time.time()
                         elif (now_t - last_hb) >= 120:

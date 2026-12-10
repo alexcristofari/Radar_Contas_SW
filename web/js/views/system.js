@@ -14,6 +14,7 @@ export function renderSystemView(root, payload, handlers) {
   const st = payload.server_status || {};
   const ad = st.autodeploy_last_run || {};
   const qList = (payload.quarantine || []).slice().sort((a, b) => quarantinePriority(a) - quarantinePriority(b) || b.id - a.id);
+  const is24hRunning = Boolean(st.wpp_sweep_24h_requested_at) || String(st.wpp_live_status || "").startsWith("sweep_24h");
 
   root.innerHTML = `
     <div class="view-head">
@@ -23,6 +24,7 @@ export function renderSystemView(root, payload, handlers) {
       </div>
       <div class="toolbar-group">
         <a class="btn" href="/excel" download="sw_contas_fb.xlsx">${ico("download")} Baixar Excel</a>
+        <button class="btn" id="btn-sys-sweep24" type="button" ${is24hRunning ? "disabled" : ""}>${ico("refresh")} ${is24hRunning ? "Auditoria 24h na fila..." : "Varredura 24h Agora"}</button>
         <button class="btn btn-primary" id="btn-sys-deploy" type="button">${ico("refresh")} Forçar Auto-Deploy</button>
       </div>
     </div>
@@ -32,6 +34,7 @@ export function renderSystemView(root, payload, handlers) {
         <div class="stat-label">WhatsApp Ao Vivo</div>
         <div class="stat-value" style="font-size:15px;color:var(--sem-profit)">${esc(st.wpp_live_heartbeat || "—")}</div>
         <div class="stat-note">Última coleta: ${esc(st.wpp_last_scan || "—")}</div>
+        <div class="stat-note" style="margin-top:3px">Auditoria 24h: ${is24hRunning ? "Em andamento / na fila..." : esc(st.wpp_last_24h_sweep_ts || "Diária às 03:30")}</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">Facebook Multi-Grupos</div>
@@ -85,6 +88,19 @@ export function renderSystemView(root, payload, handlers) {
       </div>
     </div>
   `;
+
+  document.getElementById("btn-sys-sweep24").onclick = async () => {
+    const btn = document.getElementById("btn-sys-sweep24");
+    btn.disabled = true;
+    try {
+      await apiJson("/api/wpp-sweep-24h", "POST", {});
+      showToast("Varredura 24h agendada! O coletor inicia em até ~35s.");
+      handlers.refresh();
+    } catch (err) {
+      showToast("Erro: " + err.message, true);
+      btn.disabled = false;
+    }
+  };
 
   document.getElementById("btn-sys-deploy").onclick = async () => {
     const btn = document.getElementById("btn-sys-deploy");
