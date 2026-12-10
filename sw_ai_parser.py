@@ -14,8 +14,9 @@ import sw_db
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_ENV = BASE_DIR / ".env"
 DEFAULT_DB = BASE_DIR / "dados" / "sw_mercado.db"
-DEFAULT_MODEL = "gemini-2.5-flash"
-FALLBACK_MODEL = "gemini-2.5-flash-lite"
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
+FALLBACK_MODEL = "gemini-3.5-flash"
+FALLBACK_MODELS = (DEFAULT_MODEL, FALLBACK_MODEL, "gemini-flash-lite-latest")
 
 _RAW_URL_RE = re.compile(r"https?://[^\s<>\]\)\"']+", re.I)
 
@@ -79,9 +80,11 @@ def _update_ai_stats(
 
 
 def _post_gemini(prompt: str, api_key: str, model: str, timeout: int = 25) -> tuple[str, str]:
-    models_to_try = [model]
-    if FALLBACK_MODEL not in models_to_try:
-        models_to_try.append(FALLBACK_MODEL)
+    models_to_try: list[str] = []
+    for cand in (model, *FALLBACK_MODELS):
+        c = str(cand or "").strip()
+        if c and c not in models_to_try:
+            models_to_try.append(c)
 
     last_err = ""
     for m_name in models_to_try:

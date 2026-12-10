@@ -2,7 +2,9 @@
 
 import argparse
 import ctypes
+import ipaddress
 import json
+import re
 import sqlite3
 import subprocess
 import sys
@@ -13,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
+import sw_ai_parser
 import sw_db
 import sw_html
 
@@ -66,6 +69,7 @@ def _read_status() -> dict:
         "fb_last_timings": None,
         "autodeploy_last_run": None,
         "gemini_configured": False,
+        "gemini_model": sw_ai_parser.DEFAULT_MODEL,
         "ai_parser_stats": None,
         "meu_estoque_ativas": 0,
         "meu_estoque_vendidas": 0,
@@ -119,12 +123,45 @@ def _read_status() -> dict:
         try:
             for ln in env_p.read_text(encoding="utf-8", errors="replace").splitlines():
                 s = ln.strip()
-                if s.startswith("GEMINI_API_KEY="):
-                    info["gemini_configured"] = bool(s.split("=", 1)[1].strip().strip('"').strip("'"))
-                    break
+                if not s or s.startswith("#") or "=" not in s:
+                    continue
+                k, v = s.split("=", 1)
+                kn = k.strip()
+                val = v.strip().strip('"').strip("'")
+                if kn == "GEMINI_API_KEY":
+                    info["gemini_configured"] = bool(val)
+                elif kn == "GEMINI_MODEL" and val:
+                    info["gemini_model"] = val
         except OSError:
             pass
     return info
+
+
+def _is_lan_client(ip_str: str) -> bool:
+    try:
+        ip = ipaddress.ip_address((ip_str or "").strip())
+        return bool(ip.is_private or ip.is_loopback)
+    except ValueError:
+        return False
+
+
+def _upsert_env_vars(env_path: Path, updates: dict[str, str]) -> None:
+    lines: list[str] = []
+    if env_path.exists():
+        lines = env_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    remaining = {k: str(v) for k, v in updates.items()}
+    out_lines: list[str] = []
+    for ln in lines:
+        s = ln.strip()
+        if s and not s.startswith("#") and "=" in s:
+            k = s.split("=", 1)[0].strip()
+            if k in remaining:
+                out_lines.append(f"{k}={remaining.pop(k)}")
+                continue
+        out_lines.append(ln)
+    for k, v in remaining.items():
+        out_lines.append(f"{k}={v}")
+    env_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
 
 
 def _spawn_autodeploy(force_export: bool = False) -> bool:
@@ -182,6 +219,7 @@ class RadarWebHandler(BaseHTTPRequestHandler):
             "/api/mark-sold",
             "/api/reopen",
             "/api/deploy",
+            "/api/config/gemini",
             "/api/inventory/save",
             "/api/inventory/sell",
             "/api/inventory/delete",
@@ -205,6 +243,23 @@ class RadarWebHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "deploy_spawn_failed"})
                 return
             self._send_json(HTTPStatus.ACCEPTED, {"ok": True, "started": True, "trigger": "web"})
+            return
+
+        if path == "/api/config/gemini":
+            client_ip = (self.client_address[0] if self.client_address else "")
+            if not _is_lan_client(client_ip):
+                self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "lan_only"})
+                return
+            api_key = str(body.get("api_key") or "").strip()
+            model = str(body.get("model") or sw_ai_parser.DEFAULT_MODEL).strip()
+            if not api_key or len(api_key) > 256 or "\r" in api_key or "\n" in api_key:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_api_key"})
+                return
+            if not re.fullmatch(r"[A-Za-z0-9._-]{3,64}", model):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_model"})
+                return
+            _upsert_env_vars(BASE_DIR / ".env", {"GEMINI_API_KEY": api_key, "GEMINI_MODEL": model})
+            self._send_json(HTTPStatus.OK, {"ok": True, "gemini_configured": True, "gemini_model": model})
             return
 
         if not DB_PATH.exists():

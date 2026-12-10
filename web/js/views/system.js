@@ -44,9 +44,10 @@ export function renderSystemView(root, payload, handlers) {
         <div class="stat-note">${esc(ad.ts || "—")}</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">Base no Banco</div>
+        <div class="stat-label">Base no Banco &amp; IA</div>
         <div class="stat-value">${st.total_contas ?? payload.kpis?.total ?? 0}</div>
         <div class="stat-note">${st.total_vendidas ?? 0} vendidas • ${st.total_expiradas ?? 0} expiradas</div>
+        <div class="stat-note" style="margin-top:4px;color:${st.gemini_configured ? "var(--sem-profit)" : "var(--text-muted)"}">${st.gemini_configured ? `IA Gemini: Ativa (${esc(st.gemini_model || "gemini-3.5-flash-lite")})${st.ai_parser_stats ? ` • ${st.ai_parser_stats.api_calls || 0} chamadas / ${st.ai_parser_stats.cache_hits || 0} cache` : ""}` : "IA Gemini: Inativa"}</div>
       </div>
     </div>
 
