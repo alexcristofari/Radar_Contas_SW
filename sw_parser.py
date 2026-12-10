@@ -65,6 +65,7 @@ LD_LEXICON_RE = re.compile(
 )
 
 
+import sw_ai_parser
 import sw_db
 
 
@@ -283,9 +284,89 @@ def _split_by_state_machine(t: str) -> list[str]:
     return valid if len(valid) >= 2 else [t]
 
 
+def _strip_wpp_link_preview(text: str) -> str:
+    """Remove cabeçalho de preview de álbum/link do WhatsApp Web antes da 1ª URL (evita conta fantasma)."""
+    lines = (text or "").splitlines()
+    if not lines:
+        return ""
+    first_url_idx = next((i for i, ln in enumerate(lines) if ALBUM_ANCHOR_RE.search(ln)), None)
+    if first_url_idx is None or first_url_idx == 0 or first_url_idx > 6:
+        return (text or "").strip()
+    head = lines[:first_url_idx]
+    has_preview_cue = any(
+        re.search(
+            r"(?:álbum\s+compartilhado|album\s+compartilhado|shared\s+album|toque\s+para\s+ver|tap\s+to\s+view|"
+            r"^(?:https?://)?(?:photos\.app\.goo\.gl|photos\.google\.com|imgur\.com)$)",
+            ln.strip(),
+            re.I,
+        )
+        for ln in head
+    )
+    if has_preview_cue:
+        return "\n".join(lines[first_url_idx:]).strip()
+    return (text or "").strip()
+
+
+def _split_by_album_blocks(t: str) -> list[str]:
+    """Divide listas com 2+ álbuns sem deslocar links entre contas (padrão link-em-cima ou link-embaixo)."""
+    if len(ALBUM_ANCHOR_RE.findall(t)) < 2:
+        return [t]
+
+    # Caso A: blocos separados por linha em branco onde cada bloco tem seu álbum e conteúdo de conta
+    paras = [p.strip() for p in re.split(r"\n\s*\n+", t) if p.strip()]
+    if len(paras) >= 2:
+        rich_album_paras = [
+            p for p in paras
+            if _line_has_album(p) and (_line_has_ld_count(p) or LD_LEXICON_RE.search(p) or _line_has_price(p))
+        ]
+        if len(rich_album_paras) == len(paras) and len(rich_album_paras) >= 2:
+            return rich_album_paras
+
+    # Caso B: sem linhas em branco — detecta se o 1º álbum abre a 1ª conta ou fecha a 1ª conta
+    lines = [ln for ln in t.splitlines() if ln.strip()]
+    album_idxs = [i for i, ln in enumerate(lines) if _line_has_album(ln)]
+    if len(album_idxs) < 2:
+        return [t]
+
+    before_first = lines[:album_idxs[0]]
+    has_offer_before_first = any(
+        _line_has_price(ln) or _line_has_ld_count(ln) or LD_LEXICON_RE.search(ln)
+        for ln in before_first
+    )
+
+    raw_blocks: list[list[str]] = []
+    if not has_offer_before_first:
+        # Padrão Álbum -> Texto -> Preço (o álbum abre cada conta)
+        for idx_pos, start_i in enumerate(album_idxs):
+            end_i = album_idxs[idx_pos + 1] if (idx_pos + 1) < len(album_idxs) else len(lines)
+            blk = lines[start_i:end_i]
+            if idx_pos == 0 and before_first:
+                # Mantém eventual servidor isolado acima do 1º álbum sem arrastar cabeçalho genérico
+                srv_only = [ln for ln in before_first if parse_server(ln) != "Não informado"]
+                if srv_only:
+                    blk = srv_only + blk
+            raw_blocks.append(blk)
+    else:
+        # Padrão Texto -> Preço -> Álbum (o álbum fecha cada conta)
+        prev_i = 0
+        for end_i in album_idxs:
+            raw_blocks.append(lines[prev_i : end_i + 1])
+            prev_i = end_i + 1
+        if prev_i < len(lines):
+            tail = lines[prev_i:]
+            tail_txt = "\n".join(tail).strip()
+            if _block_is_offer_like(tail_txt) and (_line_has_ld_count(tail_txt) or _line_has_price(tail_txt)):
+                raw_blocks.append(tail)
+            elif raw_blocks:
+                raw_blocks[-1].extend(tail)
+
+    valid = ["\n".join(b).strip() for b in raw_blocks if _block_is_offer_like("\n".join(b))]
+    return valid if len(valid) >= 2 else [t]
+
+
 def split_offers(text: str, is_fb: bool = False, vendor: str = "") -> list[str]:
-    """Divide listas multi-contas de WhatsApp ou Facebook em ofertas independentes (3 camadas)."""
-    t = _clean_fb_ui(text, vendor) if is_fb else (text or "").strip()
+    """Divide listas multi-contas de WhatsApp ou Facebook em ofertas independentes (4 camadas)."""
+    t = _clean_fb_ui(text, vendor) if is_fb else _strip_wpp_link_preview(text)
     if not t:
         return []
     if "CONTAS SUMMONERS WAR: SUMMONADAS" in t:
@@ -314,6 +395,18 @@ def split_offers(text: str, is_fb: bool = False, vendor: str = "") -> list[str]:
 
     final_parts: list[str] = []
     for sp in stage_parts:
+        # Passo 0.5: âncora por múltiplos álbuns (preserva 100% do pareamento álbum <-> conta)
+        p_alb = _split_by_album_blocks(sp)
+        if len(p_alb) >= 2:
+            for item in p_alb:
+                if (
+                    re.match(r"^(?:16 NOVAS CONTAS|LISTA|BROKER SERVICES|VENDO CONTAS GB|ACEITO TROCA|Venda ou troca 3 contas|Vendo essas duas|\d{2}\s*$)", item, re.I)
+                    and not URL_RE.search(item)
+                    and not re.search(r"\d+\s*(?:\+|R\$|USD)", item, re.I)
+                ):
+                    continue
+                final_parts.append(item)
+            continue
         # Passo 1: marcadores explícitos de item
         p1 = _split_by_repeated_markers(sp)
         for sub in p1:
@@ -573,7 +666,7 @@ def parse_swift(chunk: str) -> tuple[int | None, str]:
     speeds = [
         int(x)
         for x in re.findall(
-            r"(?:swi?ft(?:\s*/?\s*will)?|max\s*(?:speed|spd)|top\s*speed|speed\s*max|set\s+mais\s+r[aá]pido)\s*(?:broken|mais\s*r[aá]pid[oa]|m[aá]ximo)?\s*[:=]?\s*\(?\s*\+?\s*(\d{3})",
+            r"(?:swi?ft(?:\s*/?\s*will)?|max\s*(?:speed|spd)|top\s*speed|speed\s*max|set\s+mais\s+r[aá]pido|\+?\s*speed|\bspd)\s*(?:broken|mais\s*r[aá]pid[oa]|m[aá]ximo|max)?\s*[:=]?\s*\(?\s*\+?\s*(\d{3})",
             chunk,
             re.I,
         )
@@ -613,12 +706,18 @@ def extract_lds(chunk: str, qtd_lds: int | None) -> str:
 
 
 def normalize_records_with_quarantine(
-    raw_items: list[dict], source: str, now_str: str | None = None
+    raw_items: list[dict],
+    source: str,
+    now_str: str | None = None,
+    use_ai: bool = True,
+    db_path: Path | None = None,
+    env_path: Path | None = None,
 ) -> tuple[list[dict], list[dict]]:
-    """Converte blocos brutos em contas normalizadas e envia potenciais vendas sem estrutura à quarentena."""
+    """Converte blocos brutos em contas normalizadas (híbrido determinístico + Gemini Flash para listas complexas)."""
     coletado_em = now_str or datetime.now().strftime("%d/%m/%Y %H:%M")
     fx_rates = _load_live_fx()
     is_fb = source.lower().startswith("f")
+    ai_enabled = bool(use_ai and sw_ai_parser.is_gemini_configured(env_path))
     out: list[dict] = []
     quarantined: list[dict] = []
 
@@ -632,15 +731,16 @@ def normalize_records_with_quarantine(
         text = (item.get("texto_completo") or item.get("text") or "").strip()
         if not text:
             continue
+        clean_input = text if is_fb else (_strip_wpp_link_preview(text) or text)
         has_images = bool(item.get("has_images"))
-        raw_lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+        raw_lines = [ln.strip() for ln in clean_input.splitlines() if ln.strip()]
         idx_first = 0
         while idx_first < len(raw_lines) and GREETING_LINE_RE.match(raw_lines[idx_first]) and not BUY_ONLY_RE.match(raw_lines[idx_first]) and not BUY_ONLY_RE.match(GREETING_PREFIX_RE.sub("", raw_lines[idx_first])):
             idx_first += 1
         first_line = raw_lines[idx_first] if idx_first < len(raw_lines) else raw_lines[0]
         first_clean = GREETING_PREFIX_RE.sub("", first_line).strip() or first_line
-        text_clean = GREETING_PREFIX_RE.sub("", "\n".join(raw_lines[idx_first:])).strip() or text
-        if BUY_ONLY_RE.match(first_line) or BUY_ONLY_RE.match(first_clean) or BUY_ONLY_RE.match(text) or BUY_ONLY_RE.match(text_clean):
+        text_clean = GREETING_PREFIX_RE.sub("", "\n".join(raw_lines[idx_first:])).strip() or clean_input
+        if BUY_ONLY_RE.match(first_line) or BUY_ONLY_RE.match(first_clean) or BUY_ONLY_RE.match(clean_input) or BUY_ONLY_RE.match(text_clean):
             continue
         ext_links = item.get("links_extras") or item.get("external_links") or []
         base_link = (item.get("link_post") or "").strip()
@@ -648,7 +748,11 @@ def normalize_records_with_quarantine(
         region = str(item.get("region") or ("LATAM" if "latam" in origem.lower() else "BR")).upper()
         def_cur = str(item.get("default_currency") or ("BRL" if region == "BR" else "USD")).upper()
 
-        for ch in split_offers(text, is_fb=is_fb, vendor=vendedor):
+        chunks = split_offers(clean_input, is_fb=is_fb, vendor=vendedor)
+        item_out: list[dict] = []
+        item_quar: list[dict] = []
+
+        for ch in chunks:
             # Remove linha inicial de item já vendido quando há outra oferta abaixo (ex: "Conta 1 vendida!\n\nConta 2: ...")
             ch_lines = ch.splitlines()
             while len(ch_lines) > 1 and re.match(r"^[\*\s•_-]*(?:conta|acc|cuenta)\s*#?\s*\d+\s*vendid[ao]\b", ch_lines[0].strip(), re.I):
@@ -715,7 +819,7 @@ def normalize_records_with_quarantine(
                     and not CHAT_NOISE_RE.search(stripped)
                     and (SALE_SIGNAL_RE.search(ch) or LD_LEXICON_RE.search(ch) or (is_fb and has_images and re.search(r"\b(?:desapeg|chama|pv|inbox|dm|off)\b", ch, re.I)))
                 ):
-                    quarantined.append({
+                    item_quar.append({
                         "origem": origem,
                         "vendedor": vendedor,
                         "data_post": data_post,
@@ -737,7 +841,7 @@ def normalize_records_with_quarantine(
                 sum(1 for ln in ch.splitlines() if _line_has_price(ln)) >= 2
                 and sum(1 for ln in ch.splitlines() if _line_has_ld_count(ln)) >= 2
             ):
-                quarantined.append({
+                item_quar.append({
                     "origem": origem,
                     "vendedor": vendedor,
                     "data_post": data_post,
@@ -747,7 +851,7 @@ def normalize_records_with_quarantine(
                     "motivo": "multi_conta_nao_dividida",
                 })
 
-            out.append({
+            item_out.append({
                 "origem": origem,
                 "data_post": data_post,
                 "coletado_em": coletado_em,
@@ -765,6 +869,41 @@ def normalize_records_with_quarantine(
                 "pvp_extras": pvp_str,
                 "link_post": base_link or album,
             })
+
+        # Camada híbrida Gemini Flash: apenas para posts complexos (multi-conta) ou que caíram em quarentena sem oferta
+        if ai_enabled:
+            raw_lns = clean_input.splitlines()
+            is_complex = (
+                len(ALBUM_ANCHOR_RE.findall(clean_input)) >= 2
+                or sum(1 for ln in raw_lns if _line_has_price(ln)) >= 2
+                or sum(1 for ln in raw_lns if _line_has_ld_count(ln)) >= 2
+                or len(chunks) >= 2
+            )
+            if is_complex or (not item_out and len(item_quar) > 0):
+                ai_res = sw_ai_parser.extract_offers_with_ai(
+                    raw_text=clean_input,
+                    source=source,
+                    origem=origem,
+                    vendedor=vendedor,
+                    data_post=data_post,
+                    coletado_em=coletado_em,
+                    base_link=base_link,
+                    ext_links=ext_links,
+                    region=region,
+                    default_currency=def_cur,
+                    fx_rates=fx_rates,
+                    db_path=db_path,
+                    env_path=env_path,
+                )
+                if ai_res is not None:
+                    if ai_res:
+                        out.extend(ai_res)
+                        continue
+                    if not item_out:
+                        continue
+
+        out.extend(item_out)
+        quarantined.extend(item_quar)
     return out, quarantined
 
 

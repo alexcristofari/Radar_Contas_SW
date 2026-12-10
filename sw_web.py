@@ -65,6 +65,8 @@ def _read_status() -> dict:
         "fb_last_scan": None,
         "fb_last_timings": None,
         "autodeploy_last_run": None,
+        "gemini_configured": False,
+        "ai_parser_stats": None,
         "meu_estoque_ativas": 0,
         "meu_estoque_vendidas": 0,
     }
@@ -97,6 +99,12 @@ def _read_status() -> dict:
                             info["fb_last_timings"] = json.loads(raw_fb_t)
                         except Exception:
                             info["fb_last_timings"] = raw_fb_t
+                    raw_ai = rows.get("ai_parser_stats")
+                    if raw_ai:
+                        try:
+                            info["ai_parser_stats"] = json.loads(raw_ai)
+                        except Exception:
+                            info["ai_parser_stats"] = raw_ai
                     raw_deploy = rows.get("autodeploy_last_run")
                     if raw_deploy:
                         try:
@@ -106,6 +114,16 @@ def _read_status() -> dict:
             conn.close()
         except Exception as exc:
             info["db_note"] = str(exc)
+    env_p = BASE_DIR / ".env"
+    if env_p.exists():
+        try:
+            for ln in env_p.read_text(encoding="utf-8", errors="replace").splitlines():
+                s = ln.strip()
+                if s.startswith("GEMINI_API_KEY="):
+                    info["gemini_configured"] = bool(s.split("=", 1)[1].strip().strip('"').strip("'"))
+                    break
+        except OSError:
+            pass
     return info
 
 

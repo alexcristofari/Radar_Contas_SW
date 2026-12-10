@@ -401,7 +401,7 @@ def _scan_single_group(
 
     for _ in range(max_scrolls):
         _ = _extract_visible_posts(page)
-        time.sleep(0.35)
+        time.sleep(0.75)
         batch = _extract_visible_posts(page)
 
         added_this_round = 0
@@ -481,7 +481,7 @@ def _scan_single_group(
 
         scrolls_used += 1
         page.evaluate("window.scrollBy(0, 820)")
-        time.sleep(0.85)
+        time.sleep(0.95)
 
     metric = {
         "name": gname,
@@ -666,10 +666,92 @@ def check_sold_fb_posts(profile_dir: Path, db_path: Path, max_checks: int = 25) 
     return 0
 
 
+def _extract_group_id(url: str) -> str:
+    m = re.search(r"/groups/([^/?#]+)", str(url or ""), re.I)
+    return m.group(1).strip().lower() if m else ""
+
+
+def discover_sw_groups(profile_dir: Path, groups_file: Path) -> int:
+    """Lê https://www.facebook.com/groups/joins/ no Chrome e adiciona grupos de Summoners War em fb_groups.json."""
+    existing = []
+    if groups_file.exists():
+        try:
+            existing = json.loads(groups_file.read_text(encoding="utf-8-sig"))
+        except Exception:
+            existing = []
+    if not isinstance(existing, list):
+        existing = []
+    known_ids = {_extract_group_id(g.get("url", "")) for g in existing if isinstance(g, dict)}
+    known_ids.discard("")
+
+    found_raw: list[dict] = []
+    with sync_playwright() as pw:
+        ctx = launch_fb_context(pw, profile_dir, minimized=False)
+        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        page.goto("https://www.facebook.com/groups/joins/", wait_until="domcontentloaded", timeout=60000)
+        time.sleep(2.5)
+        blk = _check_auth_or_block(page)
+        if blk:
+            ctx.close()
+            print(f"{blk} ao abrir groups/joins", file=sys.stderr, flush=True)
+            return 2
+        for _ in range(8):
+            page.evaluate("window.scrollBy(0, 900)")
+            time.sleep(0.8)
+        js = """
+        () => {
+            const out = [];
+            const seen = new Set();
+            for (const a of document.querySelectorAll('a[href*="/groups/"]')) {
+                const href = a.href || '';
+                if (/\\/groups\\/(?:joins|feed|discover|create)\\b/i.test(href)) continue;
+                const txt = (a.innerText || a.getAttribute('aria-label') || '').trim();
+                if (!txt || /^ver grupo$|^view group$|^acessar$/i.test(txt)) continue;
+                const m = href.match(/\\/groups\\/([^/?#]+)/i);
+                if (!m) continue;
+                const gid = m[1].toLowerCase();
+                if (seen.has(gid)) continue;
+                seen.add(gid);
+                out.push({ gid, name: txt.split('\\n')[0].trim(), url: 'https://www.facebook.com/groups/' + m[1] + '?sorting_setting=CHRONOLOGICAL' });
+            }
+            return out;
+        }
+        """
+        found_raw = page.evaluate(js) or []
+        ctx.close()
+
+    added = 0
+    for g in found_raw:
+        gid = str(g.get("gid") or "").strip().lower()
+        name = str(g.get("name") or "").strip()
+        if not gid or gid in known_ids:
+            continue
+        if not re.search(r"summoners?\s*war", name, re.I):
+            continue
+        is_trade = bool(re.search(r"compr|vend|troc|buy|sell|trade|vip|mercad", name, re.I))
+        is_br = bool(re.search(r"brasil|\bbr\b|compr|vend|troc|desapeg", name, re.I))
+        existing.append({
+            "name": name[:70],
+            "url": g["url"],
+            "region": "BR" if is_br else "LATAM",
+            "default_currency": "BRL" if is_br else "USD",
+            "enabled": is_trade,
+            "max_scrolls": 32 if is_br else 26,
+        })
+        known_ids.add(gid)
+        added += 1
+        print(f"DISCOVERED_SW_GROUP enabled={is_trade} region={'BR' if is_br else 'LATAM'} name={name}", flush=True)
+
+    groups_file.write_text(json.dumps(existing, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"DISCOVER_SW_GROUPS_OK total_links={len(found_raw)} added={added} file={groups_file}", flush=True)
+    return 0
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Coletor rápido multi-grupos do Facebook via Chrome local (Playwright).")
     parser.add_argument("--profile", default=str(DEFAULT_PROFILE), help="Diretório do perfil Chrome do Facebook.")
     parser.add_argument("--login", action="store_true", help="Abre Chrome para fazer login no Facebook.")
+    parser.add_argument("--discover-sw-groups", action="store_true", help="Descobre grupos de Summoners War em facebook.com/groups/joins/.")
     parser.add_argument("--check-sold", action="store_true", help="Verifica posts antigos apagados no Facebook e marca como vendidos.")
     parser.add_argument("--max-checks", type=int, default=25, help="Limite de posts para checar no --check-sold.")
     parser.add_argument("--group-url", default="", help="URL única de grupo (sobrescreve fb_groups.json).")
@@ -684,6 +766,8 @@ def main() -> None:
     profile_dir = Path(args.profile)
     if args.login:
         sys.exit(run_login(profile_dir, args.group_url or DEFAULT_GROUP_URL))
+    if args.discover_sw_groups:
+        sys.exit(discover_sw_groups(profile_dir, Path(args.groups_file)))
     if args.check_sold:
         sys.exit(check_sold_fb_posts(profile_dir, Path(args.db), max_checks=args.max_checks))
 

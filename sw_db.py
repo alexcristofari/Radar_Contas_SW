@@ -249,6 +249,12 @@ def init_schema(conn: sqlite3.Connection) -> None:
             criado_em TEXT DEFAULT '',
             atualizado_em TEXT DEFAULT ''
         );
+        CREATE TABLE IF NOT EXISTS ai_parse_cache (
+            text_hash TEXT PRIMARY KEY,
+            model TEXT DEFAULT '',
+            result_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
     """)
     for name, tier, aliases in DEFAULT_TIERS:
         conn.execute(
@@ -375,6 +381,14 @@ def merge_csv_field(existing_csv: str, new_val: str) -> str:
     return " | ".join(items)
 
 
+def _qtd_lds_compatible(row: sqlite3.Row, qtd_lds: int | None) -> bool:
+    """Impede fundir contas cujo total de LDs diverge por >= 2 (trava anti-contaminação)."""
+    if qtd_lds is not None and row["qtd_lds"] is not None:
+        if abs(int(row["qtd_lds"]) - int(qtd_lds)) >= 2:
+            return False
+    return True
+
+
 def find_matching_account(
     conn: sqlite3.Connection,
     album_url: str,
@@ -389,9 +403,9 @@ def find_matching_account(
     lds_texto: str = "",
 ) -> sqlite3.Row | None:
     if album_url:
-        row = conn.execute("SELECT * FROM anuncios WHERE album_url = ? LIMIT 1", (album_url,)).fetchone()
-        if row:
-            return row
+        for row in conn.execute("SELECT * FROM anuncios WHERE album_url = ?", (album_url,)).fetchall():
+            if _qtd_lds_compatible(row, qtd_lds):
+                return row
     if link_post:
         candidates = conn.execute("SELECT * FROM anuncios WHERE link_post = ?", (link_post,)).fetchall()
         c_set = set(canon_lds)
@@ -399,7 +413,7 @@ def find_matching_account(
         for row in candidates:
             if album_url and row["album_url"] and row["album_url"] != album_url:
                 continue
-            if qtd_lds is not None and row["qtd_lds"] is not None and row["qtd_lds"] != qtd_lds:
+            if not _qtd_lds_compatible(row, qtd_lds):
                 continue
             row_lds = _parse_canon_lds(row["lds_canonicos"])
             if c_set and row_lds:
@@ -422,6 +436,8 @@ def find_matching_account(
         for row in candidates:
             if album_url and row["album_url"] and row["album_url"] != album_url:
                 continue
+            if not _qtd_lds_compatible(row, qtd_lds):
+                continue
             if servers_compatible(row["servidor"], servidor):
                 return row
 
@@ -429,6 +445,8 @@ def find_matching_account(
         candidates = conn.execute("SELECT * FROM anuncios WHERE lds_canonicos = ?", (canon_json,)).fetchall()
         for row in candidates:
             if album_url and row["album_url"] and row["album_url"] != album_url:
+                continue
+            if not _qtd_lds_compatible(row, qtd_lds):
                 continue
             if not servers_compatible(row["servidor"], servidor):
                 continue
@@ -447,6 +465,8 @@ def find_matching_account(
         candidates = conn.execute("SELECT * FROM anuncios WHERE lower(lds_texto) = ? OR lds_texto = ?", (norm_lt, lds_texto.strip())).fetchall()
         for row in candidates:
             if album_url and row["album_url"] and row["album_url"] != album_url:
+                continue
+            if not _qtd_lds_compatible(row, qtd_lds):
                 continue
             if not servers_compatible(row["servidor"], servidor):
                 continue
@@ -1455,22 +1475,26 @@ def upsert_posts(conn: sqlite3.Connection, posts: list[dict], default_origem: st
                     (aid, coletado_em, origem, vendedor, preco_brl, obs_preco, status),
                 )
             elif preco_brl is not None and old_p is not None and preco_brl != old_p:
-                final_p = preco_brl
-                conn.execute(
-                    "INSERT INTO historico_precos (anuncio_id, registrado_em, origem, vendedor, preco_brl, obs_preco, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (aid, coletado_em, origem, vendedor, preco_brl, obs_preco, status),
-                )
-                if preco_brl < old_p:
-                    price_drops += 1
-                    reset_discord = 1
-                    touched_ids.add(aid)
-                    if has_luci:
-                        alert_lucifer_ids.add(aid)
-                    if p_ini and preco_brl < p_ini:
-                        ini_txt = f"R$ {int(p_ini):,}".replace(",", ".")
-                        drop_tag = f"📉 Baixou de {ini_txt}"
-                        cleaned_obs = re.sub(r'📉 Baixou de [^|]+\|?\s*', '', final_obs).strip()
-                        final_obs = f"{drop_tag} | {cleaned_obs}" if cleaned_obs else drop_tag
+                eff_ex = to_int(existing["qtd_lds"]) or len(_parse_canon_lds(existing["lds_canonicos"]))
+                if is_price_suspect(eff_ex, preco_brl) and not is_price_suspect(eff_ex, old_p):
+                    final_p = old_p
+                else:
+                    final_p = preco_brl
+                    conn.execute(
+                        "INSERT INTO historico_precos (anuncio_id, registrado_em, origem, vendedor, preco_brl, obs_preco, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (aid, coletado_em, origem, vendedor, preco_brl, obs_preco, status),
+                    )
+                    if preco_brl < old_p:
+                        price_drops += 1
+                        reset_discord = 1
+                        touched_ids.add(aid)
+                        if has_luci:
+                            alert_lucifer_ids.add(aid)
+                        if p_ini and preco_brl < p_ini:
+                            ini_txt = f"R$ {int(p_ini):,}".replace(",", ".")
+                            drop_tag = f"📉 Baixou de {ini_txt}"
+                            cleaned_obs = re.sub(r'📉 Baixou de [^|]+\|?\s*', '', final_obs).strip()
+                            final_obs = f"{drop_tag} | {cleaned_obs}" if cleaned_obs else drop_tag
 
             # Re-alerta inteligente para repost de conta quente (Foco 5-8+ / Jackpot) após >=20h ou novo vendedor
             existing_status = str(existing["status"] or "ativo").strip().lower()
@@ -2192,3 +2216,28 @@ def get_account_detail(conn: sqlite3.Connection, anuncio_id: int) -> dict | None
         "price_history": price_history,
         "seller_accounts": seller_accounts,
     }
+
+
+def get_ai_cache(conn: sqlite3.Connection, text_hash: str) -> list[dict] | None:
+    """Retorna ofertas pré-validadas do cache da IA para evitar chamadas repetidas."""
+    row = conn.execute(
+        "SELECT result_json FROM ai_parse_cache WHERE text_hash = ? LIMIT 1",
+        (str(text_hash or ""),),
+    ).fetchone()
+    if not row:
+        return None
+    try:
+        data = json.loads(row["result_json"])
+        return data if isinstance(data, list) else None
+    except Exception:
+        return None
+
+
+def set_ai_cache(conn: sqlite3.Connection, text_hash: str, model: str, result_list: list[dict]) -> None:
+    """Grava ofertas validadas no cache SQLite da IA."""
+    now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    conn.execute(
+        "INSERT OR REPLACE INTO ai_parse_cache (text_hash, model, result_json, created_at) VALUES (?, ?, ?, ?)",
+        (str(text_hash), str(model or ""), json.dumps(result_list, ensure_ascii=False), now_s),
+    )
+    conn.commit()

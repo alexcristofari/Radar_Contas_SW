@@ -344,13 +344,13 @@ def _extract_group_messages(page, group_name: str, cutoff: datetime, max_scrolls
             for (let pass = 0; pass < 4; pass++) {
                 let clicked = false;
                 for (const btn of main.querySelectorAll('button, [role="button"], span[role="button"]')) {
-                    if (/^(ler mais|read more)$/i.test((btn.innerText || '').trim())) {
+                    if (/^(ler mais|read more|leer m[aá]s)$/i.test((btn.innerText || '').trim())) {
                         btn.click();
                         clicked = true;
                     }
                 }
                 if (!clicked) break;
-                await new Promise(r => setTimeout(r, 300));
+                await new Promise(r => setTimeout(r, 450));
             }
 
             let activeDate = '';
