@@ -34,6 +34,28 @@ function renderProfitChart(items) {
   `;
 }
 
+function renderGoal2027Bar(s) {
+  const g = s.goal_2027;
+  if (!g) return "";
+  const pct = Math.min(100, Math.max(0, Number(g.pct || 0)));
+  const projPct = Math.min(100, Math.max(pct, Number(g.projected_pct || pct)));
+  return `
+    <section class="drawer-section" id="inv-goal-2027" style="margin-bottom:14px">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+        <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap">
+          <h3 class="drawer-sec-title" style="margin:0">Meta 2027 &bull; R$ 100.000</h3>
+          <span class="num" style="font-size:13px;font-weight:700;color:var(--sem-profit)">${fmtBRL(g.current_brl)} <span class="muted" style="font-weight:500">(${pct.toFixed(1)}%)</span></span>
+        </div>
+        <span class="muted num" style="font-size:11.5px">Ritmo nec.: <strong style="color:var(--text-primary)">${fmtBRL(g.needed_per_month_brl)}/mês</strong> (${g.months_left}m até 31/12/27) &bull; c/ estoque atual: <strong style="color:var(--sem-gold)">${fmtBRL(g.projected_brl)}</strong> (${projPct.toFixed(1)}%)</span>
+      </div>
+      <div style="position:relative;height:9px;border-radius:999px;background:var(--bg-canvas);border:1px solid var(--border);overflow:hidden">
+        <div style="position:absolute;inset:0 auto 0 0;width:${projPct}%;background:rgba(245,185,66,0.28);border-radius:999px"></div>
+        <div style="position:relative;height:100%;width:${pct}%;background:var(--accent-grad);border-radius:999px"></div>
+      </div>
+    </section>
+  `;
+}
+
 function renderSellAllSimulator(s) {
   const sim = s.sim_sell_all;
   if (!sim || !(s.em_estoque > 0)) return "";
@@ -96,6 +118,8 @@ export function renderInventoryView(root, payload, invUiState, handlers) {
         <button class="btn btn-primary" id="btn-inv-add" type="button">${ico("plus")} Adicionar Conta</button>
       </div>
     </div>
+
+    ${renderGoal2027Bar(s)}
 
     <div class="stat-strip cols-4">
       <div class="stat-card">
@@ -210,6 +234,11 @@ export function renderInventoryView(root, payload, invUiState, handlers) {
                   <td>
                     <span class="tag ${isSold ? "tag-profit" : "tag-accent"}">${isSold ? "Vendida" : "Estoque"}</span>
                     ${it.dias_giro != null ? `<div class="price-sub">${it.dias_giro} dia(s)</div>` : ""}
+                    ${(!isSold && it.dias_giro != null && it.dias_giro >= 30)
+                      ? '<div style="margin-top:4px"><span class="tag tag-danger">30d+ &bull; Liberar caixa</span></div>'
+                      : (!isSold && it.dias_giro != null && it.dias_giro >= 15)
+                      ? '<div style="margin-top:4px"><span class="tag tag-gold">15d+ &bull; Bump / -$20</span></div>'
+                      : ""}
                   </td>
                   <td>
                     <div class="meta-row">

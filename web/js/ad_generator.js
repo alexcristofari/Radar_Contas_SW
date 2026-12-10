@@ -18,6 +18,21 @@ function cleanLdsSummary(ldsText) {
   return String(ldsText || "").replace(/\s+/g, " ").trim();
 }
 
+function _buildPlatformTitle(srv, ldCompact, ldSpaced, stage, ldsClean, runeCompact, maxLen) {
+  const prefix = `${srv} ${ldCompact} ${stage} `;
+  const runePart = runeCompact ? ` | ${runeCompact}` : "";
+  const suffix = ` | ${ldSpaced}${runePart} | INSTANT DELIVERY`;
+  if (prefix.length + suffix.length + 12 > maxLen) {
+    const fallbackSuffix = ` | ${ldSpaced} | INSTANT DELIVERY`;
+    const maxB = Math.max(12, maxLen - prefix.length - fallbackSuffix.length);
+    const b = ldsClean.length > maxB ? ldsClean.slice(0, maxB - 1).trimEnd() + "." : ldsClean;
+    return `${prefix}${b}${fallbackSuffix}`.slice(0, maxLen);
+  }
+  const maxBody = Math.max(12, maxLen - prefix.length - suffix.length);
+  const body = ldsClean.length > maxBody ? ldsClean.slice(0, maxBody - 1).trimEnd() + "." : ldsClean;
+  return `${prefix}${body}${suffix}`;
+}
+
 export function generateAdBundle(acc) {
   const srv = srvEnglish(acc.servidor);
   const qtd = acc.qtd_lds ? Number(acc.qtd_lds) : null;
@@ -26,15 +41,20 @@ export function generateAdBundle(acc) {
   const stage = String(acc.estagio || "Mid").toUpperCase();
   const ldsClean = cleanLdsSummary(acc.lds_texto || acc.titulo || "LD5 Account");
   const runeStr = [acc.swift_max ? `Swift +${acc.swift_max}` : "", acc.runas_speed].filter(Boolean).join(" | ") || "Clean runes, ready to farm/RTA";
+  const runeCompact = acc.swift_max ? `Swift ${acc.swift_max}` : "";
   const imgurNoProto = stripProto(acc.imgur_url || acc.album_url || "");
   const email = acc.email_dedicado || "COLOQUE_O_EMAIL@alezmail.com";
 
-  // Padrão exato pedido pelo usuário: {SRV} {N}LD ... | {N} LD | INSTANT DELIVERY | LD Nat 5 (<= 140 chars)
+  // Padrão clássico (<= 140 chars terminando em LD Nat 5) + limites exatos por plataforma (Eldorado 160 / PA 150 / G2G 128)
   const suffix = ` | ${stage} | ${ldSpaced} | INSTANT DELIVERY | LD Nat 5`;
   const prefix = `${srv} ${ldCompact} `;
   const maxBody = Math.max(16, 140 - prefix.length - suffix.length);
   const body = ldsClean.length > maxBody ? ldsClean.slice(0, maxBody - 1).trimEnd() + "." : ldsClean;
   const title = `${prefix}${body}${suffix}`;
+
+  const titleEldorado = _buildPlatformTitle(srv, ldCompact, ldSpaced, stage, ldsClean, runeCompact, 160);
+  const titlePa = _buildPlatformTitle(srv, ldCompact, ldSpaced, stage, ldsClean, runeCompact, 150);
+  const titleG2g = _buildPlatformTitle(srv, ldCompact, ldSpaced, stage, ldsClean, runeCompact, 128);
 
   const paHtml = `<div style="box-sizing: border-box; margin: 0px; padding: 20px; border: 0px; font-family: Oswald, Arial, sans-serif; font-size: 14px; background-color: #000000; color: #ffffff;">
 <h1 style="margin: 0px 0px 10px; text-align: center; font-size: 42px; line-height: 1.15;"><span style="color: #ff6a00;">SUMMONERS WAR ACCOUNT</span><br /><span>HIGH VALUE &bull; READY TO PLAY</span></h1>
@@ -122,5 +142,5 @@ Need any help? Just message me here — I reply as fast as possible.
 After making all the changes to the account, I would really appreciate it if you could confirm delivery and leave a review.
 Thanks !! GLHF! :)`;
 
-  return { title, paHtml, plainDesc, deliveryGuide };
+  return { title, titleEldorado, titlePa, titleG2g, paHtml, plainDesc, deliveryGuide };
 }

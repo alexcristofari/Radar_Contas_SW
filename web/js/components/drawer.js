@@ -42,12 +42,18 @@ function renderAdGeneratorSection(acc) {
   _currentBundle = generateAdBundle(acc);
   const tabs = [
     { k: "title", lbl: `Título (${_currentBundle.title.length}/140)` },
+    { k: "titleEld", lbl: `Eldorado (${_currentBundle.titleEldorado.length}/160)` },
+    { k: "titlePa", lbl: `PA (${_currentBundle.titlePa.length}/150)` },
+    { k: "titleG2g", lbl: `G2G (${_currentBundle.titleG2g.length}/128)` },
     { k: "pa", lbl: "HTML PA" },
-    { k: "plain", lbl: `Eldorado/G2G (${_currentBundle.plainDesc.length})` },
+    { k: "plain", lbl: `Texto (${_currentBundle.plainDesc.length})` },
     { k: "delivery", lbl: "Msg Entrega" },
   ];
   const valMap = {
     title: _currentBundle.title,
+    titleEld: _currentBundle.titleEldorado,
+    titlePa: _currentBundle.titlePa,
+    titleG2g: _currentBundle.titleG2g,
     pa: _currentBundle.paHtml,
     plain: _currentBundle.plainDesc,
     delivery: _currentBundle.deliveryGuide,
@@ -75,6 +81,9 @@ function bindAdGenerator() {
       document.querySelectorAll("#ad-gen-tabs .pill").forEach(x => x.classList.toggle("active", x === btn));
       const map = {
         title: _currentBundle.title,
+        titleEld: _currentBundle.titleEldorado,
+        titlePa: _currentBundle.titlePa,
+        titleG2g: _currentBundle.titleG2g,
         pa: _currentBundle.paHtml,
         plain: _currentBundle.plainDesc,
         delivery: _currentBundle.deliveryGuide,
@@ -140,7 +149,7 @@ export async function openAccountDrawer(anuncioId, opts = {}) {
             <span class="tag ${a.tem_lucifer ? "tag-gold" : ""}">${a.qtd_lds != null ? a.qtd_lds + " LDs" : "LDs"}${a.tier_max ? " • " + esc(a.tier_max) : ""}</span>
             <span class="tag">${esc(a.servidor)}</span>
             <span class="tag">${esc(a.estagio)}</span>
-            ${isSold ? '<span class="tag tag-profit">Vendida</span>' : isExp ? '<span class="tag">Expirada (&gt;3d)</span>' : ""}
+            ${isSold ? '<span class="tag tag-profit">Vendida</span>' : isExp ? '<span class="tag">Expirada (&gt;7d)</span>' : ""}
           </div>
           <h2 class="drawer-title">${fmtBRL(a.preco_brl)}${g.realistic_usd ? ` → ~${fmtUSD(g.realistic_usd)} G2G` : ""}</h2>
         </div>

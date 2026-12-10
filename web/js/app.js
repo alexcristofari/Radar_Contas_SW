@@ -70,6 +70,13 @@ function renderActiveView() {
       appState.view = "opportunities";
       renderActiveView();
     },
+    onFilterVendor: vendedor => {
+      appState.search = String(vendedor || "");
+      const inp = document.getElementById("global-search");
+      if (inp) inp.value = appState.search;
+      appState.view = "opportunities";
+      renderActiveView();
+    },
   };
 
   if (appState.view === "opportunities") {

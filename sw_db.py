@@ -2103,6 +2103,25 @@ def compute_inventory_summary(conn: sqlite3.Connection, fx_rates: dict[str, floa
             "total_cycle_profit_brl": round(profit_brl + lucro_realizado),
         }
 
+    now_d = datetime.now().date()
+    deadline_d = datetime(2027, 12, 31).date()
+    months_left = max(1.0, round((deadline_d - now_d).days / 30.4375, 1))
+    stock_prof_eld = int((sim_sell_all.get("eldorado") or {}).get("profit_brl") or 0)
+    remaining_brl = round(max(0.0, 100000.0 - lucro_realizado), 2)
+    projected_brl = round(lucro_realizado + max(0, stock_prof_eld), 2)
+    goal_2027 = {
+        "target_brl": 100000,
+        "deadline": "2027-12-31",
+        "current_brl": round(lucro_realizado, 2),
+        "pct": round(min(100.0, max(0.0, (lucro_realizado / 100000.0) * 100.0)), 2),
+        "remaining_brl": remaining_brl,
+        "months_left": months_left,
+        "needed_per_month_brl": round(remaining_brl / months_left, 2),
+        "stock_profit_est_brl": stock_prof_eld,
+        "projected_brl": projected_brl,
+        "projected_pct": round(min(100.0, max(0.0, (projected_brl / 100000.0) * 100.0)), 2),
+    }
+
     return {
         "total_itens": len(items),
         "em_estoque": len(ativos),
@@ -2119,8 +2138,80 @@ def compute_inventory_summary(conn: sqlite3.Connection, fx_rates: dict[str, floa
         "giro_medio_dias": giro_medio,
         "fx_usd": round(usd_brl, 2),
         "sim_sell_all": sim_sell_all,
+        "goal_2027": goal_2027,
         "calibracao_por_ld": calibracao,
     }
+
+
+def compute_top_sellers(conn: sqlite3.Connection, eval_details: dict | None = None, limit: int = 30) -> list[dict]:
+    """Agrega os melhores vendedores BR (desconto vs P50, Lúcifer e 5+ LDs) para CRM de originação direta."""
+    if eval_details is None:
+        eval_details = compute_market_detailed(conn)["eval_details"]
+    rows = conn.execute(
+        "SELECT * FROM anuncios WHERE status IN ('ativo', 'vendido', 'expirado') ORDER BY id DESC"
+    ).fetchall()
+    ignored_names = {"", "facebook", "whatsapp", "não informado", "nao informado", "desconhecido"}
+    agg: dict[str, dict] = {}
+    for r in rows:
+        d = dict(r)
+        if is_latam_or_foreign(d):
+            continue
+        raw_vp = str(d.get("vendedor_principal") or "").strip()
+        if not raw_vp and d.get("vendedores"):
+            raw_vp = str(d["vendedores"]).split(",")[0].strip()
+        key = strip_accents(raw_vp).lower()
+        if key in ignored_names or len(key) < 2:
+            continue
+
+        cur = agg.setdefault(key, {
+            "vendedor": raw_vp,
+            "total_contas": 0,
+            "ativas": 0,
+            "com_preco": 0,
+            "qtd_lucifer": 0,
+            "qtd_5plus": 0,
+            "min_preco_brl": None,
+            "_pcts": [],
+            "abaixo_p50": 0,
+            "origens": str(d.get("origens") or ""),
+            "ultima_vez": str(d.get("ultima_vez_visto") or d.get("primeira_vez_visto") or ""),
+            "tem_whatsapp": bool(re.search(r"(?:\+?55)?\s*\(?\d{2}\)?\s*9?\d{4}[-\s]?\d{4}", raw_vp)),
+        })
+        cur["total_contas"] += 1
+        if (d.get("status") or "ativo") == "ativo":
+            cur["ativas"] += 1
+        if d.get("tem_lucifer"):
+            cur["qtd_lucifer"] += 1
+        if (to_int(d.get("qtd_lds")) or 0) >= 5:
+            cur["qtd_5plus"] += 1
+        p = to_num(d.get("preco_brl"))
+        if p is not None and p > 0:
+            cur["com_preco"] += 1
+            if cur["min_preco_brl"] is None or p < cur["min_preco_brl"]:
+                cur["min_preco_brl"] = round(p)
+        ev = eval_details.get(int(d["id"]))
+        if ev and ev.get("pct_vs_p50") is not None:
+            pct = float(ev["pct_vs_p50"])
+            cur["_pcts"].append(pct)
+            if pct < 0:
+                cur["abaixo_p50"] += 1
+
+    out: list[dict] = []
+    for item in agg.values():
+        if not (item["total_contas"] >= 2 or item["qtd_lucifer"] >= 1 or item["abaixo_p50"] >= 1):
+            continue
+        pcts = item.pop("_pcts")
+        item["avg_pct_vs_p50"] = round(sum(pcts) / len(pcts), 1) if pcts else None
+        out.append(item)
+
+    out.sort(key=lambda x: (
+        -x["abaixo_p50"],
+        x["avg_pct_vs_p50"] if x["avg_pct_vs_p50"] is not None else 9999.0,
+        -(x["qtd_lucifer"] * 2 + x["qtd_5plus"]),
+        -x["total_contas"],
+        x["vendedor"].lower(),
+    ))
+    return out[:max(1, int(limit))]
 
 
 def get_account_detail(conn: sqlite3.Connection, anuncio_id: int) -> dict | None:

@@ -1,5 +1,5 @@
 /** Visão 3: Inteligência de Mercado (Base por LD + Gráfico Comparativo + Vendidas & Expiradas). */
-import { apiJson, esc, fmtBRL, relHours, shortOrigin, showToast } from "../api.js";
+import { apiJson, esc, fmtBRL, relHours, shortOrigin, showToast, wppPartnerLink } from "../api.js";
 import { ico } from "../icons.js";
 
 function renderComparativeChart(rows) {
@@ -49,6 +49,7 @@ export function renderMarketView(root, payload, marketState, handlers) {
   const ldRows = isLatam ? (payload.ld_table_latam || []) : (payload.ld_table || []).filter(r => r.servidor === marketState.srvTab);
   const soldList = (payload.accounts || []).filter(a => a.status === "vendido");
   const expList = (payload.accounts || []).filter(a => a.status === "expirado");
+  const sellers = payload.top_sellers || [];
 
   const k = payload.kpis || {};
 
@@ -56,10 +57,11 @@ export function renderMarketView(root, payload, marketState, handlers) {
     <div class="view-head">
       <div>
         <h1 class="view-title">Inteligência de Mercado</h1>
-        <p class="view-sub">Referência BR vs piso internacional G2G/Eldorado e histórico de contas encerradas</p>
+        <p class="view-sub">Referência BR vs piso internacional G2G/Eldorado, fornecedores e histórico</p>
       </div>
       <div class="toolbar-group">
         <button class="pill preset ${marketState.subTab === "ld" ? "active" : ""}" data-msub="ld" type="button">Base por LD</button>
+        <button class="pill preset ${marketState.subTab === "sellers" ? "active" : ""}" data-msub="sellers" type="button">Top Fornecedores (${sellers.length})</button>
         <button class="pill preset ${marketState.subTab === "sold" ? "active" : ""}" data-msub="sold" type="button">Vendidas (${k.vendidas ?? soldList.length})</button>
         <button class="pill preset ${marketState.subTab === "expired" ? "active" : ""}" data-msub="expired" type="button">Expiradas &gt;7d (${k.expiradas ?? expList.length})</button>
       </div>
@@ -99,7 +101,7 @@ export function renderMarketView(root, payload, marketState, handlers) {
           </table>
         </div>
       </div>
-    ` : renderArchiveList(marketState.subTab === "sold" ? soldList : expList, marketState.subTab)}
+    ` : marketState.subTab === "sellers" ? renderTopSellers(sellers) : renderArchiveList(marketState.subTab === "sold" ? soldList : expList, marketState.subTab)}
   `;
 
   root.querySelectorAll("[data-msub]").forEach(b => { b.onclick = () => { marketState.subTab = b.dataset.msub; handlers.rerender(); }; });
@@ -110,6 +112,12 @@ export function renderMarketView(root, payload, marketState, handlers) {
       const n = tr.dataset.ld === "10+" ? 10 : parseInt(tr.dataset.ld, 10);
       handlers.onFilterOppFromMarket(n >= 8 ? "8+" : String(n), isLatam ? "LATAM" : marketState.srvTab);
     };
+  });
+  root.querySelectorAll("tr[data-seller]").forEach(tr => {
+    tr.onclick = () => handlers.onFilterVendor(tr.dataset.seller);
+  });
+  root.querySelectorAll("[data-seller-btn]").forEach(b => {
+    b.onclick = e => { e.stopPropagation(); handlers.onFilterVendor(b.dataset.sellerBtn); };
   });
   root.querySelectorAll("tr[data-aid]").forEach(tr => {
     tr.onclick = () => handlers.onOpenAccount(Number(tr.dataset.aid));
@@ -134,6 +142,56 @@ export function renderMarketView(root, payload, marketState, handlers) {
       } catch (err) { showToast(err.message, true); }
     };
   });
+}
+
+function renderTopSellers(sellers) {
+  return `
+    <div class="surface-panel">
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Vendedor &amp; Origem</th>
+              <th class="num">Contas (5+ / Lúci)</th>
+              <th class="num">vs. P50 Médio</th>
+              <th class="num hide-sm">Menor Preço</th>
+              <th class="hide-sm">Última Vez</th>
+              <th class="num">Parceria</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${sellers.length ? sellers.map(s => {
+              const zap = wppPartnerLink(s.vendedor);
+              const avgPct = s.avg_pct_vs_p50;
+              const pctCls = avgPct != null && avgPct < 0 ? "roi-pos" : avgPct != null && avgPct <= 15 ? "roi-mid" : "muted";
+              const pctStr = avgPct != null ? `${avgPct > 0 ? "+" : ""}${avgPct}%` : "—";
+              return `
+                <tr class="clickable" data-seller="${esc(s.vendedor)}">
+                  <td>
+                    <div style="font-weight:600">${esc(s.vendedor)}</div>
+                    <div class="price-sub">${esc(shortOrigin(s.origens || "—"))}</div>
+                  </td>
+                  <td class="num">
+                    <strong>${s.total_contas}</strong> <span class="muted">(${s.ativas} ativas)</span>
+                    <div class="price-sub">${s.qtd_5plus || 0}× 5+ LD &bull; ${s.qtd_lucifer || 0}× Lúcifer</div>
+                  </td>
+                  <td class="num">
+                    <div class="roi-main ${pctCls}">${pctStr}</div>
+                    <div class="price-sub">${s.abaixo_p50 || 0} abaixo P50</div>
+                  </td>
+                  <td class="num hide-sm">${s.min_preco_brl != null ? fmtBRL(s.min_preco_brl) : "—"}</td>
+                  <td class="hide-sm muted">${esc(s.ultima_vez || "—")}</td>
+                  <td class="num" onclick="event.stopPropagation()">
+                    ${zap ? `<a class="btn btn-sm btn-profit" href="${esc(zap)}" target="_blank" rel="noopener">${ico("message", 13)} Parceria Zap</a>` : `<button class="btn btn-sm" data-seller-btn="${esc(s.vendedor)}" type="button">Ver contas</button>`}
+                  </td>
+                </tr>
+              `;
+            }).join("") : `<tr><td colspan="6"><div class="empty-state">Coletando histórico suficiente para ranquear fornecedores.</div></td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
 }
 
 function renderArchiveList(rows, kind) {

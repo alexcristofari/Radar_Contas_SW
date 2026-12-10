@@ -3,9 +3,11 @@
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -56,12 +58,57 @@ TIER_COLORS = {
 }
 
 
-def classify_account(row: dict) -> tuple[str, int, int, str]:
+def evaluate_sniper_ping(row: dict, g2g: dict | None, alert: dict) -> tuple[bool, str]:
+    """Modo Sniper: só dispara @everyone quando a conta vale parar tudo e comprar na hora."""
+    if sw_db.is_latam_or_foreign(row):
+        return False, ""
+    p_now = sw_db.to_num(row.get("preco_brl"))
+    if p_now is None or p_now <= 0 or p_now > 1000:
+        return False, ""
+    if not alert.get("urgent"):
+        return False, ""
+    if g2g and g2g.get("price_suspect"):
+        return False, ""
+
+    profit_mid = (g2g or {}).get("profit_mid")
+    profit_min = (g2g or {}).get("profit_min")
+    roi_mid = (g2g or {}).get("roi_mid") or 0
+    combo_tier = (g2g or {}).get("combo_tier")
+    luci = bool(row.get("tem_lucifer"))
+
+    if combo_tier == "mega":
+        if (profit_mid is not None and profit_mid >= 400) or (g2g is None and p_now <= 800):
+            return True, alert.get("mention") or "@everyone 👑🔥 COMBO GOD-TIER SNIPER!"
+        return False, ""
+
+    if luci:
+        if profit_mid is not None and profit_mid >= 450 and roi_mid >= 65:
+            return True, alert.get("mention") or "@everyone 👑🔥 LÚCIFER SNIPER NO RANGE!"
+        return False, ""
+
+    if profit_mid is not None and profit_mid >= 550 and roi_mid >= 75 and (profit_min is not None and profit_min >= 200):
+        return True, alert.get("mention") or "@everyone 🎯🔥 SNIPER ALTO LUCRO NO RANGE!"
+    return False, ""
+
+
+def _build_whatsapp_quick_link(row: dict) -> str:
+    m = re.search(r"(?:\+?55)?\s*\(?(\d{2})\)?\s*(9?\d{4})[-\s]?(\d{4})", str(row.get("vendedores") or ""))
+    if not m:
+        return ""
+    qtd = row.get("qtd_lds")
+    lds_short = str(row.get("lds_texto") or "").strip()[:70]
+    msg = f"Opa! Ainda está disponível a conta de {qtd or ''} LDs ({lds_short})? Pago no PIX agora com mid.".strip()
+    return f"https://wa.me/55{m.group(1)}{m.group(2)}{m.group(3)}?text={urllib.parse.quote(msg)}"
+
+
+def classify_account(row: dict, fx_rates: dict[str, float] | None = None) -> tuple[str, int, int, str]:
     """Retorna (ping_mention, embed_color, sort_rank, tier)."""
     alert = sw_db.evaluate_alert(row, is_bargain=bool(row.get("is_bargain")))
+    g2g = sw_db.estimate_resale_margin(row, fx_rates=fx_rates)
+    is_sniper, mention = evaluate_sniper_ping(row, g2g, alert)
     tier = alert["tier"]
     color = TIER_COLORS.get(tier, COLOR_NORMAL)
-    return alert["mention"], color, alert["rank"], tier
+    return (mention if is_sniper else ""), color, alert["rank"], tier
 
 
 def _fmt_brl(val) -> str:
@@ -77,7 +124,12 @@ def _clip(text: str, limit: int = 1000) -> str:
 
 
 def build_embed(row: dict, fx_rates: dict[str, float] | None = None) -> tuple[dict, str, int]:
-    mention, color, sort_rank, tier = classify_account(row)
+    alert = sw_db.evaluate_alert(row, is_bargain=bool(row.get("is_bargain")))
+    g2g = sw_db.estimate_resale_margin(row, fx_rates=fx_rates)
+    is_sniper, mention = evaluate_sniper_ping(row, g2g, alert)
+    tier = alert["tier"]
+    color = TIER_COLORS.get(tier, COLOR_NORMAL)
+    sort_rank = alert["rank"]
     p_now = sw_db.to_num(row.get("preco_brl"))
     qtd = row.get("qtd_lds")
     qtd_txt = f"{qtd} LDs" if qtd is not None else "Multi-LDs"
@@ -102,13 +154,23 @@ def build_embed(row: dict, fx_rates: dict[str, float] | None = None) -> tuple[di
     runas = (row.get("runas_speed") or "").strip()
     runas_val = f"Swift Max **{swift}**\n{runas}" if swift and runas else (f"Swift Max **{swift}**" if swift else (runas or "—"))
 
+    desc_lines = []
+    if g2g and not g2g.get("price_suspect"):
+        pm = g2g["profit_mid"]
+        pmin = g2g["profit_min"]
+        desc_lines.append(
+            f"💰 **Lucro Est.: {'+' if pm >= 0 else ''}{_fmt_brl(pm)} ({g2g['roi_mid']}% ROI)** • Piso: {'+' if pmin >= 0 else ''}{_fmt_brl(pmin)}"
+        )
+    wa_url = _build_whatsapp_quick_link(row)
+    if wa_url:
+        desc_lines.append(f"[⚡ Chamar no WhatsApp (PIX + mid)]({wa_url})")
+
     fields = [
         {"name": f"LDs ({row.get('tier_max') or '—'})", "value": _clip(row.get("lds_texto") or "—"), "inline": False},
         {"name": "Preço", "value": _clip(f"**{preco_title}**{r_ld_txt}{obs_txt}"), "inline": True},
         {"name": "vs. Mercado", "value": _clip(row.get("vs_mercado") or "—"), "inline": True},
         {"name": "Runas / Swift", "value": _clip(runas_val), "inline": True},
     ]
-    g2g = sw_db.estimate_resale_margin(row, fx_rates=fx_rates)
     if g2g:
         fields.append({"name": "💰 Revenda G2G (est.)", "value": _clip(g2g["discord_txt"]), "inline": False})
     if row.get("pvp_extras"):
@@ -130,10 +192,12 @@ def build_embed(row: dict, fx_rates: dict[str, float] | None = None) -> tuple[di
             )
         },
     }
+    if desc_lines:
+        embed["description"] = "\n".join(desc_lines)
     url = row.get("link_post") or row.get("album_url") or ""
     if url.startswith("http"):
         embed["url"] = url
-    return embed, mention, sort_rank
+    return embed, (mention if is_sniper else ""), sort_rank
 
 
 def _embed_size(embed: dict) -> int:
@@ -289,7 +353,7 @@ def main() -> None:
                 "title": "✅ Radar de Contas SW conectado!",
                 "description": (
                     "Webhook configurado com sucesso.\n"
-                    "• **@everyone** para 👑 **Jackpot (Lúcifer + 3+ LDs)**, 🔥 **Duo Premium (2 LDs Lúcifer ou 2x Tier S)**, 🎯 **Alvos de compra até R$ 1.000** e 💎 **Pechinchas / Quedas no range**.\n"
+                    "• **@everyone (Modo Sniper):** só alerta quando a conta tem margem alta real (Lucro ≥ R$ 400–550 e ROI ≥ 65–75% até R$ 1.000) com link rápido do WhatsApp.\n"
                     "• Contas 1-LD, 2-LD comuns e gringas chegam silenciosamente (deixe o canal em **Apenas @menções**)."
                 ),
                 "color": COLOR_BARGAIN,

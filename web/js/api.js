@@ -35,7 +35,14 @@ export function relHours(hrs) {
 export function wppLink(a) {
   const m = String(a.vendedores || "").match(/(?:\+?55)?\s*\(?(\d{2})\)?\s*(9?\d{4})[-\s]?(\d{4})/);
   if (!m) return "";
-  const msg = `Opa! Ainda está disponível a conta de ${a.qtd_lds || ""} LDs (${a.lds_texto || ""})?`.slice(0, 140);
+  const msg = `Opa! Ainda está disponível a conta de ${a.qtd_lds || ""} LDs (${a.lds_texto || ""})? Pago no PIX agora com mid.`.slice(0, 180);
+  return `https://wa.me/55${m[1]}${m[2]}${m[3]}?text=${encodeURIComponent(msg)}`;
+}
+
+export function wppPartnerLink(vendedor) {
+  const m = String(vendedor || "").match(/(?:\+?55)?\s*\(?(\d{2})\)?\s*(9?\d{4})[-\s]?(\d{4})/);
+  if (!m) return "";
+  const msg = "Opa! Vi que vc posta contas boas de SW. Quando entrar alguma 5+ LDs ou Lucifer barata, me manda no PV que pago PIX na hora com mid!";
   return `https://wa.me/55${m[1]}${m[2]}${m[3]}?text=${encodeURIComponent(msg)}`;
 }
 

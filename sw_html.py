@@ -1211,6 +1211,7 @@ def build_dashboard_payload(conn) -> dict:
         },
         "ld_table": market["ld_table"],
         "ld_table_latam": market["ld_table_latam"],
+        "top_sellers": sw_db.compute_top_sellers(conn, eval_details=eval_details),
         "accounts": accounts,
         "quarantine": sw_db.list_quarentena(conn, limit=30),
         "inventory": sw_db.list_inventory(conn, fx_rates=fx_rates),
