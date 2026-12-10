@@ -79,7 +79,7 @@ def _update_ai_stats(
     sw_db.set_meta(conn, "ai_parser_stats", json.dumps(st, ensure_ascii=False))
 
 
-def _post_gemini(prompt: str, api_key: str, model: str, timeout: int = 25) -> tuple[str, str]:
+def _post_gemini(prompt: str, api_key: str, model: str, timeout: int = 35) -> tuple[str, str]:
     models_to_try: list[str] = []
     for cand in (model, *FALLBACK_MODELS):
         c = str(cand or "").strip()
@@ -94,6 +94,7 @@ def _post_gemini(prompt: str, api_key: str, model: str, timeout: int = 25) -> tu
             "generationConfig": {
                 "responseMimeType": "application/json",
                 "temperature": 0.0,
+                "maxOutputTokens": 4096,
             },
         }
         req = urllib.request.Request(
@@ -125,22 +126,23 @@ def _post_gemini(prompt: str, api_key: str, model: str, timeout: int = 25) -> tu
     raise RuntimeError(last_err or "gemini_failed")
 
 
-def _build_prompt(raw_text: str, ext_links: list[str], region: str, default_currency: str) -> str:
-    links_hint = ", ".join(ext_links[:10]) if ext_links else "(nenhum extra)"
+def _build_prompt(chunk_text: str, ext_links: list[str], region: str, default_currency: str) -> str:
+    links_hint = ", ".join(ext_links[:12]) if ext_links else "(nenhum extra)"
     return f"""Você é um parser estrito de anúncios de contas do jogo Summoners War.
-Extraia CADA conta À VENDA no texto abaixo como um objeto em um array JSON.
+Extraia TODAS as contas À VENDA no bloco abaixo (sem omitir nenhuma) como objetos em um array JSON.
 
 REGRAS OBRIGATÓRIAS:
 1. Retorne SOMENTE um array JSON `[...]` (retorne `[]` se for apenas pedido de compra/WTB, dúvida de chat, troca pura sem venda, ou anúncio já 100% vendido).
-2. Ignore cabeçalhos de preview do WhatsApp (ex.: "Álbum compartilhado · Toque para ver!", domínio isolado "photos.app.goo.gl" antes de uma URL).
-3. Se houver múltiplas contas no mesmo post, PAREIE CADA CONTA estritamente com o SEU próprio link de álbum (`album_url`), SEUS próprios LDs (`qtd_lds` e `lds`), SEU preço (`preco_brl`/`preco_orig`/`moeda`) e SUA velocidade (`swift_max`). Nunca misture dados ou álbum de uma conta na outra.
-4. IGNORE linhas já marcadas como vendidas ("Conta 1 vendida", "SOLD"), mantendo apenas as contas disponíveis.
-5. `qtd_lds`: número inteiro de Nat5 Light & Dark da conta (NÃO conte pergaminhos/scrolls LD, NÃO conte fusões F2P se o texto não contar). Use `null` se realmente não for possível saber.
-6. `lds`: nomes dos LDs encontrados separados por ` + `, ou resumo curto (ex.: `"5 LDs (ver album)"`).
-7. `servidor`: exatamente `"Global"`, `"Europa"`, `"Ásia"` ou `"Não informado"`.
-8. `moeda`: `"BRL"`, `"USD"`, `"EUR"`, `"MXN"`, `"COP"`, `"CLP"`, `"ARS"` ou `"PEN"` (região da fonte={region}, moeda padrão={default_currency}). Se o vendedor não informou preço, use `preco_brl: null` e `preco_orig: null`.
-9. `swift_max`: inteiro entre 180 e 260 se mencionado (ex.: "SPEED 224+" -> 224), senão `null`. Nunca confunda speed com preço.
-10. `album_url`: URL exata de álbum (`imgur.com` / `photos.app.goo.gl` / `photos.google.com`) presente no texto ou em Links Extras (`{links_hint}`) pertencente àquela conta; senão `""`. Nunca invente URL.
+2. Ignore cabeçalhos de preview do WhatsApp ("Álbum compartilhado · Toque para ver!", domínio isolado "photos.app.goo.gl"/"imgur.com") e termos de pagamento/cabeçalho ("FORMAS DE PAGAMENTO", "FIADO", "PARCELADO", "BROKER SERVICES").
+3. Pareamento estrito por conta: se houver várias contas, PAREIE CADA CONTA com SEU próprio `album_url`, SEUS próprios LDs (`qtd_lds` e `lds`), SEU preço e SUA velocidade. Em layouts `Conta -> URL -> Preço`, o preço logo abaixo da URL pertence ÀQUELA conta (nunca desloque para a próxima conta).
+4. Em preços promocionais ("DE R$ 20.000 POR APENAS R$ 10.000", "De 15.000 por 9.500 + MM"), use SEMPRE o valor promocional final (`10000`, `9500`), nunca o preço antigo riscado. "+ MM" equivale a "+ MID" (`mid_incluso: false`, `moeda: "BRL"`).
+5. IGNORE itens já marcados como vendidos ("Conta 1 vendida", "[0] VENDIDA", "[000000] VENDIDA", "SOLD"), mantendo todas as contas disponíveis.
+6. `qtd_lds`: número inteiro de Nat5 Light & Dark da conta (NÃO conte pergaminhos/scrolls LD, NÃO conte fusões F2P se o texto não contar). Use `null` se realmente não for possível saber.
+7. `lds`: nomes dos LDs encontrados separados por ` + `, ou resumo curto (ex.: `"5 LDs (ver album)"`).
+8. `servidor`: exatamente `"Global"`, `"Europa"`, `"Ásia"` ou `"Não informado"`.
+9. `moeda`: `"BRL"`, `"USD"`, `"EUR"`, `"MXN"`, `"COP"`, `"CLP"`, `"ARS"` ou `"PEN"` (região da fonte={region}, moeda padrão={default_currency}). Se o vendedor não informou preço, use `preco_brl: null` e `preco_orig: null`.
+10. `swift_max`: inteiro entre 180 e 260 se mencionado (ex.: "SPEED 224+" -> 224), senão `null`. Nunca confunda speed com preço.
+11. `album_url`: URL exata de álbum (`imgur.com` / `photos.app.goo.gl` / `photos.google.com`) presente no texto ou em Links Extras (`{links_hint}`) pertencente àquela conta; senão `""`. Nunca invente URL.
 
 Campos de cada objeto:
 {{
@@ -159,8 +161,61 @@ Campos de cada objeto:
 
 TEXTO DO ANÚNCIO:
 \"\"\"
-{raw_text[:4000]}
+{chunk_text}
 \"\"\""""
+
+
+def _split_ai_chunks(raw_text: str, is_fb: bool = False, max_chars: int = 3200) -> list[str]:
+    """Divide textos longos em blocos fechados por conta (nunca corta no meio e nunca trunca em 4000 chars)."""
+    text = (raw_text or "").strip()
+    if not text:
+        return []
+    if len(text) <= max_chars:
+        return [text]
+
+    import sw_parser  # import local evita ciclo no boot
+
+    blocks = sw_parser.split_offers(text, is_fb=is_fb)
+    if len(blocks) < 2:
+        blocks = [p.strip() for p in re.split(r"\n\s*\n+", text) if p.strip()]
+    if len(blocks) < 2:
+        blocks = [ln for ln in text.splitlines() if ln.strip()]
+
+    # Quebra qualquer bloco individual gigante por fronteira de linha sem descartar conteúdo
+    flat_blocks: list[str] = []
+    for blk in blocks:
+        if len(blk) <= max_chars:
+            flat_blocks.append(blk)
+            continue
+        cur_lines: list[str] = []
+        cur_len = 0
+        for ln in blk.splitlines():
+            add_len = len(ln) + (1 if cur_lines else 0)
+            if cur_lines and (cur_len + add_len) > max_chars:
+                flat_blocks.append("\n".join(cur_lines))
+                cur_lines = [ln]
+                cur_len = len(ln)
+            else:
+                cur_lines.append(ln)
+                cur_len += add_len
+        if cur_lines:
+            flat_blocks.append("\n".join(cur_lines))
+
+    chunks: list[str] = []
+    cur_group: list[str] = []
+    cur_len = 0
+    for blk in flat_blocks:
+        add_len = len(blk) + (2 if cur_group else 0)
+        if cur_group and (cur_len + add_len) > max_chars:
+            chunks.append("\n\n".join(cur_group))
+            cur_group = [blk]
+            cur_len = len(blk)
+        else:
+            cur_group.append(blk)
+            cur_len += add_len
+    if cur_group:
+        chunks.append("\n\n".join(cur_group))
+    return chunks or [text]
 
 
 def _norm_srv_label(srv: str) -> str:
@@ -348,61 +403,98 @@ def extract_offers_with_ai(
     db_path: Path | None = None,
     env_path: Path | None = None,
 ) -> list[dict] | None:
-    """Extrai ofertas estruturadas via Gemini Flash com cache SQLite; retorna None em erro para fallback seguro."""
+    """Extrai ofertas estruturadas via Gemini Flash em chunks (zero corte em 4000 chars) com cache SQLite v2."""
     api_key, model = load_gemini_config(env_path)
     if not api_key or not raw_text or len(raw_text.strip()) < 10:
         return None
 
     fx = fx_rates or dict(sw_db.FX_TO_BRL if hasattr(sw_db, "FX_TO_BRL") else {"USD": sw_db.USD_TO_BRL})
     links_list = list(ext_links or [])
-    text_hash = hashlib.sha1(
-        f"{source}|{region}|{default_currency}|{raw_text[:4000]}|{'|'.join(links_list[:5])}".encode("utf-8", errors="ignore")
-    ).hexdigest()
+    is_fb = source.lower().startswith("f")
+    chunks = _split_ai_chunks(raw_text, is_fb=is_fb, max_chars=3200)
+    if not chunks:
+        return None
 
     dbp = db_path if db_path is not None else DEFAULT_DB
     use_db = bool(dbp and dbp.parent.exists())
-    if use_db:
-        try:
-            conn = sw_db.get_connection(dbp)
-            try:
-                cached = sw_db.get_ai_cache(conn, text_hash)
-                if cached is not None:
-                    _update_ai_stats(conn, cache_hit=True)
-                    return _materialize_records(cached, origem, vendedor, data_post, coletado_em, base_link)
-            finally:
-                conn.close()
-        except Exception:
-            pass
 
-    prompt = _build_prompt(raw_text, links_list, region, default_currency)
-    try:
-        resp_txt, used_model = _post_gemini(prompt, api_key, model, timeout=25)
-        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", resp_txt.strip(), flags=re.I | re.S)
-        parsed = json.loads(cleaned)
-        if not isinstance(parsed, list):
-            raise ValueError("gemini_non_list_json")
-        templates = _validate_ai_items(parsed, raw_text, links_list, region, default_currency, fx)
-    except Exception as exc:
+    combined_records: list[dict] = []
+    ai_ok_chunks = 0
+
+    for chunk_txt in chunks:
+        text_hash = hashlib.sha1(
+            f"v2|{source}|{region}|{default_currency}|{chunk_txt}|{'|'.join(links_list[:8])}".encode("utf-8", errors="ignore")
+        ).hexdigest()
+
+        cached_tpls: list[dict] | None = None
         if use_db:
             try:
                 conn = sw_db.get_connection(dbp)
                 try:
-                    _update_ai_stats(conn, api_call=False, err=str(exc), model=model)
+                    cached = sw_db.get_ai_cache(conn, text_hash)
+                    if cached is not None:
+                        _update_ai_stats(conn, cache_hit=True)
+                        cached_tpls = cached
                 finally:
                     conn.close()
             except Exception:
                 pass
-        return None
 
-    if use_db:
+        if cached_tpls is not None:
+            ai_ok_chunks += 1
+            combined_records.extend(_materialize_records(cached_tpls, origem, vendedor, data_post, coletado_em, base_link))
+            continue
+
+        prompt = _build_prompt(chunk_txt, links_list, region, default_currency)
         try:
-            conn = sw_db.get_connection(dbp)
-            try:
-                sw_db.set_ai_cache(conn, text_hash, used_model, templates)
-                _update_ai_stats(conn, api_call=True, model=used_model)
-            finally:
-                conn.close()
-        except Exception:
-            pass
+            resp_txt, used_model = _post_gemini(prompt, api_key, model, timeout=35)
+            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", resp_txt.strip(), flags=re.I | re.S)
+            parsed = json.loads(cleaned)
+            if not isinstance(parsed, list):
+                raise ValueError("gemini_non_list_json")
+            templates = _validate_ai_items(parsed, chunk_txt, links_list, region, default_currency, fx)
+            if use_db:
+                try:
+                    conn = sw_db.get_connection(dbp)
+                    try:
+                        sw_db.set_ai_cache(conn, text_hash, used_model, templates)
+                        _update_ai_stats(conn, api_call=True, model=used_model)
+                    finally:
+                        conn.close()
+                except Exception:
+                    pass
+            ai_ok_chunks += 1
+            combined_records.extend(_materialize_records(templates, origem, vendedor, data_post, coletado_em, base_link))
+        except Exception as exc:
+            if use_db:
+                try:
+                    conn = sw_db.get_connection(dbp)
+                    try:
+                        _update_ai_stats(conn, api_call=False, err=str(exc), model=model)
+                    finally:
+                        conn.close()
+                except Exception:
+                    pass
+            if len(chunks) > 1:
+                import sw_parser
 
-    return _materialize_records(templates, origem, vendedor, data_post, coletado_em, base_link)
+                det_chunk, _ = sw_parser.normalize_records_with_quarantine(
+                    [{
+                        "origem": origem,
+                        "vendedor": vendedor,
+                        "data_post": data_post,
+                        "texto_completo": chunk_txt,
+                        "links_extras": links_list,
+                        "link_post": base_link,
+                        "region": region,
+                        "default_currency": default_currency,
+                    }],
+                    source=source,
+                    now_str=coletado_em,
+                    use_ai=False,
+                )
+                combined_records.extend(det_chunk)
+
+    if ai_ok_chunks == 0:
+        return None
+    return combined_records

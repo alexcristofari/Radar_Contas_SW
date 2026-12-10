@@ -341,16 +341,24 @@ def _extract_group_messages(page, group_name: str, cutoff: datetime, max_scrolls
         };
 
         const grab = async () => {
-            for (let pass = 0; pass < 4; pass++) {
+            for (let pass = 0; pass < 6; pass++) {
                 let clicked = false;
-                for (const btn of main.querySelectorAll('button, [role="button"], span[role="button"]')) {
-                    if (/^(ler mais|read more|leer m[aá]s)$/i.test((btn.innerText || '').trim())) {
-                        btn.click();
-                        clicked = true;
+                const candEls = main.querySelectorAll('button, [role="button"], span[role="button"], span.read-more-button, [data-testid*="read-more"], span');
+                for (const btn of candEls) {
+                    if (btn.tagName === 'SPAN' && !btn.getAttribute('role') && !btn.classList.contains('read-more-button') && btn.children.length > 0) {
+                        continue;
+                    }
+                    const txt = (btn.innerText || '').trim();
+                    if (/^(?:\\.\\.\\.\\s*)?(ler mais|read more|leer m[aá]s)$/i.test(txt)) {
+                        try {
+                            btn.scrollIntoView({ block: 'center', inline: 'nearest' });
+                            btn.click();
+                            clicked = true;
+                        } catch (e) {}
                     }
                 }
                 if (!clicked) break;
-                await new Promise(r => setTimeout(r, 450));
+                await new Promise(r => setTimeout(r, 350));
             }
 
             let activeDate = '';

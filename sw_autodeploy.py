@@ -22,11 +22,12 @@ RADAR_LOCK = DATA_DIR / "radar.lock"
 WPP_LIVE_LOCK = DATA_DIR / "wpp_live.lock"
 DEPLOY_LOCK = DATA_DIR / "autodeploy.lock"
 
-EXPORT_TRIGGERS = {"sw_html.py", "sw_db.py", "sw_fb_excel.py", "sw_parser.py", "tiers_ld.json"}
+EXPORT_TRIGGERS = {"sw_html.py", "sw_db.py", "sw_fb_excel.py", "sw_parser.py", "sw_ai_parser.py", "tiers_ld.json"}
 WPP_TRIGGERS = {
     "sw_wpp_live.py",
     "sw_whatsapp.py",
     "sw_parser.py",
+    "sw_ai_parser.py",
     "sw_db.py",
     "sw_discord.py",
     "sw_html.py",
