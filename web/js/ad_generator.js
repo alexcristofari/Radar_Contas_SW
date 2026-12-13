@@ -188,6 +188,13 @@ export function buildShowcaseEN(inventoryItems) {
     if (highlights.length) {
       lines.push(`• ${highlights.join(" | ")}`);
     }
+    const rawImg = String(it.imgur_url || "").trim();
+    if (rawImg) {
+      const galleryUrl = rawImg.startsWith("//")
+        ? `https:${rawImg}`
+        : (/^https?:\/\//i.test(rawImg) ? rawImg : `https://${rawImg}`);
+      lines.push(`Gallery: ${galleryUrl}`);
+    }
     return lines.join("\n");
   });
 
