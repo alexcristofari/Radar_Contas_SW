@@ -144,3 +144,57 @@ Thanks !! GLHF! :)`;
 
   return { title, titleEldorado, titlePa, titleG2g, paHtml, plainDesc, deliveryGuide };
 }
+
+function _publicHighlights(notas) {
+  if (!notas) return [];
+  const internalRe = /\b(?:proposta|recusad[oa]|paguei|comprei|lucro|custo|skrill|mid|vendedor|zap|whats|email|conta\s+do|eldorado|playerauctions|g2g|epicnpc)\b/i;
+  return String(notas)
+    .split(/[|\n]+/)
+    .map(s => s.trim())
+    .filter(s => s && !internalRe.test(s));
+}
+
+export function buildShowcaseEN(inventoryItems) {
+  const active = (inventoryItems || [])
+    .filter(x => (x.status || "estoque") === "estoque")
+    .slice()
+    .sort((a, b) => {
+      const pa = Number(a.preco_eldorado_usd || a.preco_pa_usd || a.preco_g2g_usd || 0);
+      const pb = Number(b.preco_eldorado_usd || b.preco_pa_usd || b.preco_g2g_usd || 0);
+      if (pb !== pa) return pb - pa;
+      const la = Number(a.qtd_lds || 0);
+      const lb = Number(b.qtd_lds || 0);
+      if (lb !== la) return lb - la;
+      return Number(Boolean(b.tem_lucifer)) - Number(Boolean(a.tem_lucifer));
+    });
+  if (!active.length) return "";
+
+  const servers = Array.from(new Set(active.map(x => (x.servidor || "Global").trim()).filter(Boolean)));
+  const allSameSrv = servers.length === 1;
+  const header = allSameSrv
+    ? `[WTS] ${servers[0].toUpperCase()} SERVER — HIGH-END LD5 ACCOUNTS`
+    : `[WTS] HIGH-END LD5 ACCOUNTS (${servers.join(" / ").toUpperCase()})`;
+
+  const blocks = active.map((it, idx) => {
+    const ldsStr = String(it.lds_texto || it.titulo || `${it.qtd_lds || "?"} LD5`).replace(/\s*\+\s*/g, " + ").trim();
+    const srvTag = allSameSrv ? "" : ` (${it.servidor || "Global"})`;
+    const hasCollab = /\b(?:collab|gandalf|jin|gojo|frieren|tanjiro|nezuko|ezio|geralt|ryu|bison)\b/i.test(ldsStr);
+    const label = it.tem_lucifer ? " — Lucifer Combo" : (hasCollab ? " — Collab" : "");
+    const lines = [
+      `${idx + 1}) ${it.qtd_lds || "?"} LD5${srvTag}${label}`,
+      ldsStr,
+    ];
+    const highlights = _publicHighlights(it.notas);
+    if (highlights.length) {
+      lines.push(`• ${highlights.join(" | ")}`);
+    }
+    return lines.join("\n");
+  });
+
+  return `${header}
+
+${blocks.join("\n\n")}
+
+All accounts are clean with full email access.
+Comment or DM me with the account number for screenshots & pricing!`;
+}

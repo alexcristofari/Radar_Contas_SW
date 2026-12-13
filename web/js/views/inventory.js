@@ -1,4 +1,5 @@
 /** Visão 2: Meu Estoque & Finanças (substitui o .txt com lucro real, calibração e gerador de anúncio). */
+import { buildShowcaseEN } from "../ad_generator.js";
 import { apiJson, copyText, esc, fmtBRL, fmtUSD, safeUrl, showToast } from "../api.js";
 import { ico } from "../icons.js";
 
@@ -105,6 +106,7 @@ export function renderInventoryView(root, payload, invUiState, handlers) {
   const editItem = invUiState.editId ? items.find(x => x.id === invUiState.editId) : null;
   const src = editItem || invUiState.preset || {};
   const sellItem = invUiState.sellId ? items.find(x => x.id === invUiState.sellId) : null;
+  const activeCount = items.filter(x => (x.status || "estoque") === "estoque").length;
 
   root.innerHTML = `
     <div class="view-head">
@@ -115,6 +117,7 @@ export function renderInventoryView(root, payload, invUiState, handlers) {
           : "A calibração automática ativa assim que você registrar 2+ vendas reais na mesma faixa de LD"}</p>
       </div>
       <div class="toolbar-group">
+        <button class="btn" id="btn-inv-showcase-en" type="button" ${activeCount ? "" : "disabled"}>${ico("copy")} Copiar Vitrine EN (${activeCount})</button>
         <button class="btn btn-primary" id="btn-inv-add" type="button">${ico("plus")} Adicionar Conta</button>
       </div>
     </div>
@@ -274,6 +277,16 @@ export function renderInventoryView(root, payload, invUiState, handlers) {
       </div>
     </div>
   `;
+
+  const btnShowcase = document.getElementById("btn-inv-showcase-en");
+  if (btnShowcase) {
+    btnShowcase.onclick = () => {
+      const txt = buildShowcaseEN(items);
+      if (!txt) return showToast("Nenhuma conta ativa no estoque.", true);
+      copyText(txt);
+      showToast(`Vitrine EN copiada (${activeCount} conta${activeCount > 1 ? "s" : ""})!`);
+    };
+  }
 
   document.getElementById("btn-inv-add").onclick = () => {
     invUiState.showForm = true;
