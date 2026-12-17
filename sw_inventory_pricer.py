@@ -338,15 +338,15 @@ def price_inventory_item(
         diff_pct = round(((float(listed_pa) - fair_pa) / fair_pa) * 100.0, 1)
 
     if diff_pct is None:
-        diag = f"⚪ Sem preço listado — sugerido US$ {fair_eld}"
+        diag = f"Sem preço listado — sugerido US$ {fair_eld}"
     elif diff_pct >= 15.0:
-        diag = f"🔴 Acima (+{diff_pct:.0f}%) — pode estar travando a venda"
+        diag = f"Acima do mercado (+{diff_pct:.0f}%) — pode estar travando a venda"
     elif diff_pct >= 6.0:
-        diag = f"🟠 Pouco acima (+{diff_pct:.0f}%) — baixar p/ US$ {fair_eld} acelera"
+        diag = f"Pouco acima (+{diff_pct:.0f}%) — baixar p/ US$ {fair_eld} acelera"
     elif diff_pct >= -8.0:
-        diag = f"🟢 No preço real ({diff_pct:+.0f}% vs mercado)"
+        diag = f"No preço real ({diff_pct:+.0f}% vs mercado)"
     else:
-        diag = f"🟡 Abaixo ({diff_pct:.0f}%) — margem para pedir US$ {fair_eld}"
+        diag = f"Abaixo do mercado ({diff_pct:.0f}%) — margem para pedir US$ {fair_eld}"
 
     comps = [
         {

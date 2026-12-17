@@ -1,7 +1,58 @@
-/** Visão 2: Meu Estoque & Finanças (substitui o .txt com lucro real, calibração e gerador de anúncio). */
+/** Visão 2: Meu Estoque & ROI Real (layout espaçado, Base de Preços Calibrada e previsão Eldorado/PA). */
 import { buildShowcaseEN } from "../ad_generator.js";
 import { apiJson, copyText, esc, fmtBRL, fmtUSD, safeUrl, showToast } from "../api.js";
 import { ico } from "../icons.js";
+
+function stripEmojis(txt) {
+  return String(txt ?? "")
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function renderCalibrationSection(s, fxUsd) {
+  const cal = s.calibracao_por_ld || [];
+  const fxStr = Number(fxUsd || 5.6).toFixed(2).replace(".", ",");
+  if (!cal.length) {
+    return `
+      <section class="inv-section">
+        <div class="inv-sec-head">
+          <h2 class="inv-sec-title">Base de Preços Calibrada</h2>
+          <span class="muted" style="font-size:12px">Ativa automaticamente com coleta da Eldorado ao vivo ou 2+ vendas reais na faixa</span>
+        </div>
+      </section>
+    `;
+  }
+  return `
+    <section class="inv-section" id="inv-calibration-section">
+      <div class="inv-sec-head">
+        <h2 class="inv-sec-title">Base de Preços Calibrada (Global)</h2>
+        <span class="muted" style="font-size:12px">Câmbio ref. US$ 1 = R$ ${fxStr} &bull; Líquido estimado após 10% Eldorado + 3% saque</span>
+      </div>
+      <div class="cal-grid">
+        ${cal.map(c => {
+          const q = Number(c.qtd_lds || 0);
+          const isFocus = q >= 5 && q <= 8;
+          const loUsd = Math.round(Number(c.floor_usd || 0));
+          const hiUsd = Math.round(Number(c.ceil_usd || 0));
+          const loBrl = Math.round(loUsd * 0.90 * 0.97 * Number(fxUsd || 5.6));
+          const hiBrl = Math.round(hiUsd * 0.90 * 0.97 * Number(fxUsd || 5.6));
+          const srcTxt = stripEmojis(c.fonte || "Eldorado").replace(" ao vivo", "");
+          return `
+            <div class="cal-card ${isFocus ? "focus" : ""}">
+              <div class="cal-top">
+                <span class="cal-ld">${q} ${q === 1 ? "LD" : "LDs"}</span>
+                <span class="cal-src">${esc(srcTxt)}</span>
+              </div>
+              <div class="cal-usd">US$ ${loUsd} – ${hiUsd}</div>
+              <div class="cal-brl">Líq. ${fmtBRL(loBrl)} – ${fmtBRL(hiBrl)}</div>
+            </div>
+          `;
+        }).join("")}
+      </div>
+    </section>
+  `;
+}
 
 function renderProfitChart(items) {
   const sold = (items || []).filter(x => x.status === "vendida" && x.lucro_real_brl != null);
@@ -41,15 +92,15 @@ function renderGoal2027Bar(s) {
   const pct = Math.min(100, Math.max(0, Number(g.pct || 0)));
   const projPct = Math.min(100, Math.max(pct, Number(g.projected_pct || pct)));
   return `
-    <section class="drawer-section" id="inv-goal-2027" style="margin-bottom:14px">
-      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-        <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap">
+    <section class="drawer-section" id="inv-goal-2027" style="padding:16px 18px;margin-bottom:14px">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:10px">
+        <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap">
           <h3 class="drawer-sec-title" style="margin:0">Meta 2027 &bull; R$ 100.000</h3>
-          <span class="num" style="font-size:13px;font-weight:700;color:var(--sem-profit)">${fmtBRL(g.current_brl)} <span class="muted" style="font-weight:500">(${pct.toFixed(1)}%)</span></span>
+          <span class="num" style="font-size:14px;font-weight:700;color:var(--sem-profit)">${fmtBRL(g.current_brl)} <span class="muted" style="font-weight:500">(${pct.toFixed(1)}%)</span></span>
         </div>
-        <span class="muted num" style="font-size:11.5px">Ritmo nec.: <strong style="color:var(--text-primary)">${fmtBRL(g.needed_per_month_brl)}/mês</strong> (${g.months_left}m até 31/12/27) &bull; c/ estoque atual: <strong style="color:var(--sem-gold)">${fmtBRL(g.projected_brl)}</strong> (${projPct.toFixed(1)}%)</span>
+        <span class="muted num" style="font-size:12px">Ritmo necessário: <strong style="color:var(--text-primary)">${fmtBRL(g.needed_per_month_brl)}/mês</strong> (${g.months_left}m até 31/12/27) &bull; com estoque atual: <strong style="color:var(--sem-gold)">${fmtBRL(g.projected_brl)}</strong> (${projPct.toFixed(1)}%)</span>
       </div>
-      <div style="position:relative;height:9px;border-radius:999px;background:var(--bg-canvas);border:1px solid var(--border);overflow:hidden">
+      <div style="position:relative;height:10px;border-radius:999px;background:var(--bg-canvas);border:1px solid var(--border);overflow:hidden">
         <div style="position:absolute;inset:0 auto 0 0;width:${projPct}%;background:rgba(245,185,66,0.28);border-radius:999px"></div>
         <div style="position:relative;height:100%;width:${pct}%;background:var(--accent-grad);border-radius:999px"></div>
       </div>
@@ -66,32 +117,32 @@ function renderSellAllSimulator(s) {
   const hasFallback = cards.some(c => (c.fallback_count || 0) > 0);
   const bestCycle = Math.max(...cards.map(c => Number(c.total_cycle_profit_brl ?? 0)));
   const costEst = Number(s.investido_estoque_brl || 0);
-  const fxStr = (s.fx_usd || 5.73).toFixed(2).replace(".", ",");
+  const fxStr = (s.fx_usd || 5.6).toFixed(2).replace(".", ",");
 
   return `
-    <section class="drawer-section" id="inv-sell-all-sim" style="margin-bottom:14px">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:9px">
-        <h3 class="drawer-sec-title" style="margin:0">Simulador: Se vender todo o estoque atual (${s.em_estoque} conta(s) &bull; custo ${fmtBRL(costEst)})</h3>
-        <span class="muted" style="font-size:11.5px">Ref. US$ 1 = R$ ${fxStr}</span>
+    <section class="drawer-section" id="inv-sell-all-sim" style="padding:16px 18px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+        <h3 class="drawer-sec-title" style="margin:0">Simulador: Venda Total do Estoque (${s.em_estoque} conta(s) &bull; custo ${fmtBRL(costEst)})</h3>
+        <span class="muted" style="font-size:12px">Ref. US$ 1 = R$ ${fxStr}</span>
       </div>
-      <div class="sim-grid">
+      <div class="sim-grid" style="gap:12px">
         ${cards.map(c => {
           const isBest = Number(c.profit_brl ?? -1e9) === bestProfit && bestProfit > 0;
           const sign = (c.profit_brl || 0) >= 0 ? "+" : "";
           const cls = (c.profit_brl || 0) >= 0 ? "roi-pos" : "roi-warn";
           const postSkrill = c.platform === "Eldorado" ? Math.round((c.net_brl || 0) * 0.91 - costEst) : null;
           return `
-            <div class="sim-cell ${isBest ? "best" : ""}">
-              <div class="muted" style="font-size:11px;font-weight:600">${esc(c.platform)} (${c.fee_pct}%)</div>
-              <div class="roi-main num ${cls}" style="font-size:15px;margin-top:2px">${sign}${fmtBRL(c.profit_brl)} (${c.roi_pct ?? 0}%)</div>
-              <div class="price-sub num">Líq. ${fmtBRL(c.net_brl)} &bull; Bruto ${fmtUSD(c.gross_usd)}</div>
-              ${postSkrill !== null ? `<div class="price-sub num">Pós-Skrill (~-9%): ${postSkrill >= 0 ? "+" : ""}${fmtBRL(postSkrill)}</div>` : ""}
+            <div class="sim-cell ${isBest ? "best" : ""}" style="padding:12px 14px">
+              <div class="muted" style="font-size:11.5px;font-weight:600">${esc(c.platform)} (${c.fee_pct}%)</div>
+              <div class="roi-main num ${cls}" style="font-size:16px;margin-top:4px">${sign}${fmtBRL(c.profit_brl)} (${c.roi_pct ?? 0}%)</div>
+              <div class="price-sub num" style="margin-top:4px">Líq. ${fmtBRL(c.net_brl)} &bull; Bruto ${fmtUSD(c.gross_usd)}</div>
+              ${postSkrill !== null ? `<div class="price-sub num">Pós-Skrill (-9%): ${postSkrill >= 0 ? "+" : ""}${fmtBRL(postSkrill)}</div>` : ""}
             </div>
           `;
         }).join("")}
       </div>
       ${(s.vendidas > 0 || hasFallback) ? `
-        <div class="muted" style="font-size:11.5px;margin-top:8px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px">
+        <div class="muted" style="font-size:12px;margin-top:10px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px">
           ${s.vendidas > 0 ? `<span>Ciclo completo (estoque + ${s.vendidas} vendida(s)): <strong style="color:var(--sem-profit)">+${fmtBRL(bestCycle)}</strong></span>` : ""}
           ${hasFallback ? `<span>* Contas sem preço próprio em Eldorado/G2G usam o valor PA como base.</span>` : ""}
         </div>
@@ -100,22 +151,212 @@ function renderSellAllSimulator(s) {
   `;
 }
 
+function renderActiveAccountCard(it, ev, isCompsExpanded) {
+  const imgUrl = safeUrl(it.imgur_url);
+  const giroTag = (it.dias_giro != null && it.dias_giro >= 30)
+    ? `<span class="tag tag-danger">${it.dias_giro}d em estoque &bull; Liberar caixa</span>`
+    : (it.dias_giro != null && it.dias_giro >= 15)
+    ? `<span class="tag tag-gold">${it.dias_giro}d em estoque &bull; Revisar preço</span>`
+    : (it.dias_giro != null ? `<span class="tag">${it.dias_giro} dia(s)</span>` : "");
+
+  const paStr = it.preco_pa_usd != null ? `${fmtUSD(it.preco_pa_usd)} (+${it.est_pa_roi_pct ?? 0}%)` : "—";
+  const eldStr = it.preco_eldorado_usd != null ? `${fmtUSD(it.preco_eldorado_usd)} (+${it.est_eld_roi_pct ?? 0}%)` : "—";
+  const g2gStr = it.preco_g2g_usd != null ? fmtUSD(it.preco_g2g_usd) : "—";
+
+  const estProfit = it.est_eld_profit_brl != null
+    ? `${it.est_eld_profit_brl >= 0 ? "+" : ""}${fmtBRL(it.est_eld_profit_brl)}`
+    : "Sem preço Eldorado";
+
+  return `
+    <article class="inv-card-item">
+      <div class="inv-card-head">
+        <div style="flex:1;min-width:240px">
+          <div class="meta-row" style="gap:7px">
+            <span class="tag tag-accent">Em Estoque</span>
+            <span class="tag ${it.tem_lucifer ? "tag-gold" : ""}">${it.qtd_lds || "?"} LDs</span>
+            <span class="tag">${esc(it.servidor)}</span>
+            ${it.tem_lucifer ? '<span class="tag tag-gold">Lucifer</span>' : ""}
+            ${giroTag}
+          </div>
+          <div class="inv-card-title">${esc(stripEmojis(it.lds_texto || it.titulo))}</div>
+          ${it.notas ? `<div class="inv-card-notes">${esc(stripEmojis(it.notas))}</div>` : ""}
+        </div>
+        <div class="row-actions">
+          <button class="btn btn-sm" data-adgen="${it.id}" type="button" title="Gerar título, HTML PA e texto Eldorado">${ico("sparkles", 13)} Anúncio</button>
+          <button class="btn btn-icon btn-sm" data-edit="${it.id}" type="button" title="Editar">${ico("edit", 13)}</button>
+          <button class="btn btn-sm btn-profit" data-sell="${it.id}" type="button">${ico("dollar", 13)} Vender</button>
+          <button class="btn btn-icon btn-sm btn-danger" data-del="${it.id}" type="button" title="Remover">${ico("trash", 13)}</button>
+        </div>
+      </div>
+
+      <div class="inv-metrics-grid">
+        <div>
+          <div class="inv-metric-lbl">Investido</div>
+          <div class="inv-metric-val">${fmtBRL(it.custo_total_brl)}</div>
+          <div class="inv-metric-sub">Pago ${fmtBRL(it.custo_compra_brl)}${it.custo_mid_brl ? ` + ${fmtBRL(it.custo_mid_brl)} mid` : ""}</div>
+        </div>
+        <div>
+          <div class="inv-metric-lbl">Listada em</div>
+          <div class="inv-metric-val" style="color:var(--sem-gold)">PA ${esc(paStr)}</div>
+          <div class="inv-metric-sub">Eldorado ${esc(eldStr)}${it.preco_g2g_usd != null ? ` &bull; G2G ${esc(g2gStr)}` : ""}</div>
+        </div>
+        <div>
+          <div class="inv-metric-lbl">Lucro Est. (Eldorado)</div>
+          <div class="inv-metric-val" style="color:var(--sem-profit)">${esc(estProfit)}</div>
+          <div class="inv-metric-sub">${it.est_eld_net_brl != null ? `Líq. est. ${fmtBRL(it.est_eld_net_brl)}` : "Preencha valor Eldorado"}</div>
+        </div>
+        <div>
+          <div class="inv-metric-lbl">Acesso &amp; Galeria</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:2px">
+            ${it.email_dedicado ? `<button class="btn btn-sm" data-copy-email="${esc(it.email_dedicado)}" type="button">${ico("copy", 12)} ${esc(it.email_dedicado)}</button>` : '<span class="muted" style="font-size:12px">Sem e-mail</span>'}
+            ${imgUrl ? `<a class="btn btn-sm" href="${esc(imgUrl)}" target="_blank" rel="noopener">${ico("external", 12)} Imgur</a>` : ""}
+          </div>
+        </div>
+      </div>
+
+      ${ev ? renderInvEvalBox(it, ev, isCompsExpanded) : ""}
+    </article>
+  `;
+}
+
+function renderInvEvalBox(it, ev, isExpanded) {
+  const diag = stripEmojis(ev.diagnostico || "");
+  const diagLow = diag.toLowerCase();
+  const diagCls = diagLow.startsWith("acima")
+    ? "tag-danger"
+    : diagLow.startsWith("pouco acima")
+    ? "tag-gold"
+    : diagLow.startsWith("no preço real")
+    ? "tag-profit"
+    : "tag-accent";
+  const comps = Array.isArray(ev.comps) ? ev.comps : [];
+  const fProf = Math.round(ev.fast_profit_brl || 0);
+  const mProf = Math.round(ev.fair_profit_brl || 0);
+  const sProf = Math.round(ev.post_skrill_fair_brl || 0);
+
+  return `
+    <div class="inv-eval-box inv-eval-row">
+      <div class="inv-eval-head">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px">
+          <span class="tag ${diagCls}">${esc(diag)}</span>
+          <span class="muted" style="font-size:12px">${esc(stripEmojis(ev.notas_calculo || ""))}</span>
+        </div>
+        ${comps.length ? `<button class="btn btn-sm" data-exp-comps="${it.id}" type="button">${isExpanded ? "Ocultar concorrentes" : `Ver ${comps.length} concorrentes reais`}</button>` : ""}
+      </div>
+
+      <div class="inv-eval-tiers">
+        <div class="inv-tier-cell">
+          <div class="inv-metric-lbl">Giro Rápido</div>
+          <div class="inv-metric-val" style="color:var(--sem-gold)">Eldorado ${fmtUSD(ev.fast_eld_usd)} &bull; PA ${fmtUSD(ev.fast_pa_usd)}</div>
+          <div class="inv-metric-sub">Lucro est.: ${fProf >= 0 ? "+" : ""}${fmtBRL(fProf)}</div>
+        </div>
+        <div class="inv-tier-cell featured">
+          <div class="inv-metric-lbl" style="color:var(--sem-profit)">Valor Real de Mercado</div>
+          <div class="inv-metric-val" style="color:var(--sem-profit)">Eldorado ${fmtUSD(ev.fair_eld_usd)} &bull; PA ${fmtUSD(ev.fair_pa_usd)}</div>
+          <div class="inv-metric-sub">Lucro est.: ${mProf >= 0 ? "+" : ""}${fmtBRL(mProf)} (pós-Skrill ${sProf >= 0 ? "+" : ""}${fmtBRL(sProf)})</div>
+        </div>
+        <div class="inv-tier-cell">
+          <div class="inv-metric-lbl">Teto (Venda Sem Pressa)</div>
+          <div class="inv-metric-val">Eldorado ${fmtUSD(ev.ceil_eld_usd)} &bull; PA ${fmtUSD(ev.ceil_pa_usd)}</div>
+          <div class="inv-metric-sub">Faixa máxima comparável</div>
+        </div>
+      </div>
+
+      ${isExpanded && comps.length ? `
+        <div class="inv-comps-list">
+          ${comps.map((c, idx) => {
+            const u = safeUrl(c.url);
+            return `
+              <div class="inv-comp-row">
+                <span><strong>#${idx + 1} ${fmtUSD(c.price_usd)}</strong> ${c.match_tag ? `<span class="tag" style="margin:0 6px">${esc(stripEmojis(c.match_tag))}</span>` : ""} ${esc(stripEmojis(c.title))}</span>
+                ${u ? `<a class="btn btn-sm" href="${esc(u)}" target="_blank" rel="noopener">${ico("external", 12)} Eldorado</a>` : ""}
+              </div>
+            `;
+          }).join("")}
+        </div>
+      ` : ""}
+    </div>
+  `;
+}
+
+function renderSoldHistorySection(soldItems) {
+  if (!soldItems.length) return "";
+  return `
+    <section class="inv-section">
+      <div class="inv-sec-head">
+        <h2 class="inv-sec-title">Histórico de Vendidas (${soldItems.length})</h2>
+        <span class="muted" style="font-size:12px">Base para calibração de ROI real</span>
+      </div>
+      <div class="surface-panel">
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Conta &amp; LDs</th>
+                <th class="num">Investido</th>
+                <th>Venda &amp; Plataforma</th>
+                <th class="num">Lucro Real</th>
+                <th class="num">Ações</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${soldItems.map(it => `
+                <tr>
+                  <td>
+                    <div class="meta-row">
+                      <span class="tag tag-profit">Vendida</span>
+                      <span class="tag">${it.qtd_lds || "?"} LDs</span>
+                      <span class="tag">${esc(it.servidor)}</span>
+                      ${it.dias_giro != null ? `<span class="tag">${it.dias_giro} dia(s)</span>` : ""}
+                    </div>
+                    <div class="ld-line">${esc(stripEmojis(it.lds_texto || it.titulo))}</div>
+                  </td>
+                  <td class="num">
+                    <div class="price-main">${fmtBRL(it.custo_total_brl)}</div>
+                    <div class="price-sub">Pago ${fmtBRL(it.custo_compra_brl)}</div>
+                  </td>
+                  <td>
+                    <div><strong>${esc(it.plataforma_venda || "—")}</strong> &bull; ${fmtUSD(it.preco_venda_usd)}</div>
+                    <div class="price-sub">${esc(it.data_venda || "—")} &bull; ROI ${it.roi_real_pct ?? 0}%</div>
+                  </td>
+                  <td class="num">
+                    <div class="roi-main ${(it.lucro_real_brl ?? 0) >= 0 ? "roi-pos" : "roi-warn"}">${fmtBRL(it.lucro_real_brl)}</div>
+                    <div class="price-sub">Líq. ${fmtBRL(it.liquido_brl)}</div>
+                  </td>
+                  <td class="num">
+                    <div class="row-actions">
+                      <button class="btn btn-sm" data-adgen="${it.id}" type="button" title="Abrir gerador de anúncio">${ico("sparkles", 13)} Anúncio</button>
+                      <button class="btn btn-icon btn-sm" data-edit="${it.id}" type="button" title="Editar">${ico("edit", 13)}</button>
+                      <button class="btn btn-icon btn-sm btn-danger" data-del="${it.id}" type="button" title="Remover">${ico("trash", 13)}</button>
+                    </div>
+                  </td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  `;
+}
+
 export function renderInventoryView(root, payload, invUiState, handlers) {
   const items = payload.inventory || [];
   const s = payload.inventory_summary || {};
   const invEvals = payload.inventory_evals || {};
+  const fxUsd = Number(payload.fx_usd || s.fx_usd || 5.6);
   const editItem = invUiState.editId ? items.find(x => x.id === invUiState.editId) : null;
   const src = editItem || invUiState.preset || {};
   const sellItem = invUiState.sellId ? items.find(x => x.id === invUiState.sellId) : null;
-  const activeCount = items.filter(x => (x.status || "estoque") === "estoque").length;
+  const activeItems = items.filter(x => (x.status || "estoque") === "estoque");
+  const soldItems = items.filter(x => x.status === "vendida");
+  const activeCount = activeItems.length;
 
   root.innerHTML = `
     <div class="view-head">
       <div>
         <h1 class="view-title">Meu Estoque &amp; ROI Real</h1>
-        <p class="view-sub">${(s.calibracao_por_ld && s.calibracao_por_ld.length)
-          ? "Calibração ativa: " + s.calibracao_por_ld.map(c => `${c.qtd_lds} LDs → US$ ${c.floor_usd}–${c.ceil_usd}`).join(" • ")
-          : "A calibração automática ativa assim que você registrar 2+ vendas reais na mesma faixa de LD"}</p>
+        <p class="view-sub">Controle de estoque, previsão real na Eldorado e calibração automática de mercado</p>
       </div>
       <div class="toolbar-group">
         <button class="btn" id="btn-inv-price-check" type="button" ${activeCount ? "" : "disabled"}>${ico("search")} Prever Preços Reais (${activeCount})</button>
@@ -124,9 +365,7 @@ export function renderInventoryView(root, payload, invUiState, handlers) {
       </div>
     </div>
 
-    ${renderGoal2027Bar(s)}
-
-    <div class="stat-strip cols-4">
+    <div class="stat-strip cols-4" style="margin-bottom:20px">
       <div class="stat-card">
         <div class="stat-label">Capital em Estoque</div>
         <div class="stat-value" style="color:var(--text-primary)">${fmtBRL(s.investido_estoque_brl || 0)}</div>
@@ -135,12 +374,12 @@ export function renderInventoryView(root, payload, invUiState, handlers) {
       <div class="stat-card">
         <div class="stat-label">Listado PA / Eldorado</div>
         <div class="stat-value" style="color:var(--sem-gold)">${fmtUSD(s.listado_pa_usd || 0)}</div>
-        <div class="stat-note">Líq. est.: ${fmtBRL(s.est_liquido_pa_brl || 0)} PA • ${fmtBRL(s.est_liquido_eld_brl || 0)} Eld.</div>
+        <div class="stat-note">Líq. est.: ${fmtBRL(s.est_liquido_pa_brl || 0)} PA &bull; ${fmtBRL(s.est_liquido_eld_brl || 0)} Eld.</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">Lucro Realizado</div>
         <div class="stat-value" style="color:var(--sem-profit)">${fmtBRL(s.lucro_realizado_brl || 0)}</div>
-        <div class="stat-note">${s.vendidas || 0} vendida(s)${s.roi_real_medio_pct != null ? ` • ROI ${s.roi_real_medio_pct}%` : ""}</div>
+        <div class="stat-note">${s.vendidas || 0} vendida(s)${s.roi_real_medio_pct != null ? ` &bull; ROI ${s.roi_real_medio_pct}%` : ""}</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">Giro Médio</div>
@@ -149,9 +388,7 @@ export function renderInventoryView(root, payload, invUiState, handlers) {
       </div>
     </div>
 
-    ${renderSellAllSimulator(s)}
-
-    ${renderProfitChart(items)}
+    ${renderCalibrationSection(s, fxUsd)}
 
     <div class="inline-form ${invUiState.showForm ? "" : "hidden"}" id="inv-form-box">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
@@ -208,77 +445,29 @@ export function renderInventoryView(root, payload, invUiState, handlers) {
       </div>
     </div>
 
-    <div class="surface-panel">
-      <div class="table-scroll">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Status</th>
-              <th>Conta &amp; LDs</th>
-              <th class="num">Investido</th>
-              <th>Anúncios / Líq. Est.</th>
-              <th>Resultado Real</th>
-              <th class="hide-sm">E-mail / Álbum</th>
-              <th class="num">Ações</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${items.length ? items.map(it => {
-              const isSold = it.status === "vendida";
-              const imgUrl = safeUrl(it.imgur_url);
-              const platLines = [
-                it.preco_pa_usd != null ? `PA ${fmtUSD(it.preco_pa_usd)} <span class="muted">(+${it.est_pa_roi_pct ?? 0}%)</span>` : "",
-                it.preco_eldorado_usd != null ? `Eld ${fmtUSD(it.preco_eldorado_usd)} <span class="muted">(+${it.est_eld_roi_pct ?? 0}%)</span>` : "",
-                it.preco_g2g_usd != null ? `G2G ${fmtUSD(it.preco_g2g_usd)}` : "",
-              ].filter(Boolean).join("<br>") || '<span class="muted">—</span>';
-              const resReal = isSold
-                ? `<div class="roi-main num ${(it.lucro_real_brl ?? 0) >= 0 ? "roi-pos" : "roi-warn"}">${fmtBRL(it.lucro_real_brl)}</div><div class="price-sub">${esc(it.plataforma_venda)} • ${fmtUSD(it.preco_venda_usd)} (${it.roi_real_pct ?? 0}%)</div>`
-                : `<span class="muted">${it.est_eld_profit_brl != null ? `Eld. est.: +${fmtBRL(it.est_eld_profit_brl)}` : "Em anúncio"}</span>`;
-              return `
-                <tr>
-                  <td>
-                    <span class="tag ${isSold ? "tag-profit" : "tag-accent"}">${isSold ? "Vendida" : "Estoque"}</span>
-                    ${it.dias_giro != null ? `<div class="price-sub">${it.dias_giro} dia(s)</div>` : ""}
-                    ${(!isSold && it.dias_giro != null && it.dias_giro >= 30)
-                      ? '<div style="margin-top:4px"><span class="tag tag-danger">30d+ &bull; Liberar caixa</span></div>'
-                      : (!isSold && it.dias_giro != null && it.dias_giro >= 15)
-                      ? '<div style="margin-top:4px"><span class="tag tag-gold">15d+ &bull; Bump / -$20</span></div>'
-                      : ""}
-                  </td>
-                  <td>
-                    <div class="meta-row">
-                      <span class="tag ${it.tem_lucifer ? "tag-gold" : ""}">${it.qtd_lds || "?"} LDs</span>
-                      <span class="tag">${esc(it.servidor)}</span>
-                    </div>
-                    <div class="ld-line">${esc(it.lds_texto || it.titulo)}</div>
-                    ${it.notas ? `<div class="price-sub">${esc(it.notas)}</div>` : ""}
-                  </td>
-                  <td class="num">
-                    <div class="price-main">${fmtBRL(it.custo_total_brl)}</div>
-                    <div class="price-sub">Pago ${fmtBRL(it.custo_compra_brl)}${it.custo_mid_brl ? ` + ${fmtBRL(it.custo_mid_brl)} mid` : ""}</div>
-                  </td>
-                  <td style="font-size:12px;line-height:1.45">${platLines}</td>
-                  <td>${resReal}</td>
-                  <td class="hide-sm">
-                    ${it.email_dedicado ? `<button class="btn btn-sm" data-copy-email="${esc(it.email_dedicado)}" type="button">${ico("copy", 12)} ${esc(it.email_dedicado)}</button>` : '<span class="muted">—</span>'}
-                    ${imgUrl ? `<div style="margin-top:4px"><a class="btn btn-sm" href="${esc(imgUrl)}" target="_blank" rel="noopener">${ico("external", 12)} Imgur</a></div>` : ""}
-                  </td>
-                  <td class="num">
-                    <div class="row-actions">
-                      <button class="btn btn-sm" data-adgen="${it.id}" type="button" title="Gerar título, HTML PA e texto Eldorado">${ico("sparkles", 13)} Anúncio</button>
-                      <button class="btn btn-icon btn-sm" data-edit="${it.id}" type="button" title="Editar">${ico("edit", 13)}</button>
-                      ${!isSold ? `<button class="btn btn-sm btn-profit" data-sell="${it.id}" type="button">${ico("dollar", 13)} Vender</button>` : ""}
-                      <button class="btn btn-icon btn-sm btn-danger" data-del="${it.id}" type="button" title="Remover">${ico("trash", 13)}</button>
-                    </div>
-                  </td>
-                </tr>
-                ${(!isSold && invEvals[String(it.id)]) ? renderInvEvalRow(it, invEvals[String(it.id)], invUiState.expandedCompsId === it.id) : ""}
-              `;
-            }).join("") : `<tr><td colspan="7"><div class="empty-state">Nenhuma conta cadastrada no Meu Estoque ainda.</div></td></tr>`}
-          </tbody>
-        </table>
+    <section class="inv-section">
+      <div class="inv-sec-head">
+        <h2 class="inv-sec-title">Contas em Estoque (${activeItems.length})</h2>
+        <span class="muted" style="font-size:12px">Cards detalhados com previsão de mercado e concorrência na Eldorado</span>
       </div>
-    </div>
+      ${activeItems.length ? `
+        <div class="inv-cards">
+          ${activeItems.map(it => renderActiveAccountCard(it, invEvals[String(it.id)], invUiState.expandedCompsId === it.id)).join("")}
+        </div>
+      ` : `<div class="surface-panel"><div class="empty-state">Nenhuma conta ativa em estoque no momento.</div></div>`}
+    </section>
+
+    <section class="inv-section">
+      <div class="inv-sec-head">
+        <h2 class="inv-sec-title">Projeção Financeira &amp; Meta 2027</h2>
+      </div>
+      ${renderGoal2027Bar(s)}
+      ${renderSellAllSimulator(s)}
+    </section>
+
+    ${renderSoldHistorySection(soldItems)}
+
+    ${renderProfitChart(items)}
   `;
 
   const btnPriceCheck = document.getElementById("btn-inv-price-check");
@@ -296,6 +485,7 @@ export function renderInventoryView(root, payload, invUiState, handlers) {
       }
     };
   }
+
   root.querySelectorAll("[data-exp-comps]").forEach(b => {
     b.onclick = () => {
       const id = Number(b.dataset.expComps);
@@ -414,51 +604,4 @@ export function renderInventoryView(root, payload, invUiState, handlers) {
       }
     };
   });
-}
-
-function renderInvEvalRow(it, ev, isExpanded) {
-  const diag = String(ev.diagnostico || "");
-  const diagCls = diag.includes("Acima")
-    ? "tag-danger"
-    : diag.includes("Pouco acima")
-    ? "tag-gold"
-    : diag.includes("No preço real")
-    ? "tag-profit"
-    : "tag-accent";
-  const comps = Array.isArray(ev.comps) ? ev.comps : [];
-  const fProf = Math.round(ev.fast_profit_brl || 0);
-  const mProf = Math.round(ev.fair_profit_brl || 0);
-  const sProf = Math.round(ev.post_skrill_fair_brl || 0);
-
-  return `
-    <tr class="inv-eval-row">
-      <td colspan="7" style="background:rgba(255,255,255,0.025);padding:9px 14px;border-bottom:1px solid var(--border)">
-        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px">
-          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">
-            <span class="tag ${diagCls}">${esc(diag)}</span>
-            <span class="muted" style="font-size:11.5px">${esc(ev.notas_calculo || "")}</span>
-          </div>
-          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12px">
-            <span class="tag">⚡ Giro Rápido: <strong style="color:var(--sem-gold)">${fmtUSD(ev.fast_eld_usd)}</strong> (PA ${fmtUSD(ev.fast_pa_usd)}) &bull; ${fProf >= 0 ? "+" : ""}${fmtBRL(fProf)}</span>
-            <span class="tag tag-profit">🎯 Valor Real: <strong>${fmtUSD(ev.fair_eld_usd)}</strong> (PA ${fmtUSD(ev.fair_pa_usd)}) &bull; ${mProf >= 0 ? "+" : ""}${fmtBRL(mProf)} (pós-Skrill ${sProf >= 0 ? "+" : ""}${fmtBRL(sProf)})</span>
-            <span class="tag">💎 Teto: <strong>${fmtUSD(ev.ceil_eld_usd)}</strong> (PA ${fmtUSD(ev.ceil_pa_usd)})</span>
-            ${comps.length ? `<button class="btn btn-sm" data-exp-comps="${it.id}" type="button">${isExpanded ? "Ocultar" : `Ver ${comps.length} comps`}</button>` : ""}
-          </div>
-        </div>
-        ${isExpanded && comps.length ? `
-          <div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--border);display:flex;flex-direction:column;gap:5px">
-            ${comps.map((c, idx) => {
-              const u = safeUrl(c.url);
-              return `
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11.5px">
-                  <span><strong>#${idx + 1} ${fmtUSD(c.price_usd)}</strong> ${c.match_tag ? `<span class="tag">${esc(c.match_tag)}</span>` : ""} ${esc(c.title)}</span>
-                  ${u ? `<a class="btn btn-sm" href="${esc(u)}" target="_blank" rel="noopener">${ico("external", 11)} Eldorado</a>` : ""}
-                </div>
-              `;
-            }).join("")}
-          </div>
-        ` : ""}
-      </td>
-    </tr>
-  `;
 }
