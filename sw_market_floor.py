@@ -126,9 +126,17 @@ def _extract_server(title: str, env_values: list[dict] | None = None) -> str:
     return "Global"
 
 
+FUSION_FREE_RE = re.compile(r"\b(?:veromos|jeanne|eigar|elsharion|gapsoo|sigmarus|riley|fran|kro|loren)\b", re.I)
+
+
+def _is_fusion_spam(title: str) -> bool:
+    hits = {m.group(0).lower() for m in FUSION_FREE_RE.finditer(title or "")}
+    return len(hits) >= 2
+
+
 def extract_qtd_lds_intl(title: str) -> int | None:
-    """Extrai quantidade real de LD5 no título internacional sem confundir scrolls ou 6*."""
-    if not title or BAIT_RE.search(title):
+    """Extrai quantidade real de LD5 no título internacional sem confundir scrolls, fusões ou 6*."""
+    if not title or BAIT_RE.search(title) or _is_fusion_spam(title):
         return None
     for m in LD_COUNT_RE.finditer(title):
         q = int(m.group(1))

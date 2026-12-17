@@ -93,6 +93,8 @@ def _build_queries_for_item(prof: dict) -> list[str]:
     if has_luci:
         queries.append(f"Lucifer {qtd}LD" if qtd >= 3 else "Lucifer")
         queries.append("Lucifer")
+        if "Nephthys" in prof["canons_set"]:
+            queries.append("Dark Desert Queen, lucifer")
         partners = [c for c in canons if c != "Lucifer" and c in ("Nephthys", "Nicki", "Veronica", "Wedjat", "Ragdoll", "Tian Lang", "Maximillian")]
         if partners:
             queries.append(f"Lucifer {partners[0]}")
@@ -102,8 +104,9 @@ def _build_queries_for_item(prof: dict) -> list[str]:
         for key_ld in ("Maximillian", "Tian Lang", "Kovarci", "Ragdoll", "Giana", "Lora", "Nephthys"):
             if key_ld in prof["canons_set"]:
                 queries.append(f"{key_ld.replace('Maximillian', 'Maximilian')} {qtd}LD")
+                queries.append(key_ld.replace("Maximillian", "Maximilian"))
                 break
-    return list(dict.fromkeys(queries))[:3]
+    return list(dict.fromkeys(queries))[:4]
 
 
 def _fetch_eldorado_query_cached(query: str, cache: dict[str, list[dict]], delay_s: float = 0.15) -> list[dict]:
@@ -127,13 +130,15 @@ def _fetch_eldorado_query_cached(query: str, cache: dict[str, list[dict]], delay
             title = off.get("offerTitle") or ""
             envs = off.get("tradeEnvironmentValues") or []
             user_info = it.get("user") or {}
-            if not p or sw_market_floor.BAIT_RE.search(title):
+            if not p or sw_market_floor.BAIT_RE.search(title) or sw_market_floor._is_fusion_spam(title):
                 continue
             p_f = float(p)
             qtd = sw_market_floor.extract_qtd_lds_intl(title)
             if qtd is None:
-                if re.search(r"\b1\s*ld|\bsolo\b", title, re.I) and re.search(r"\bluci(?:fer)?\b", title, re.I):
+                if re.search(r"\b1\s*ld|\bsolo\b", title, re.I) and re.search(r"\bluci(?:fer)?\b|light\s*demon", title, re.I):
                     qtd = 1
+                elif re.search(r"\bluci(?:fer)?\b|light\s*demon", title, re.I) and re.search(r"nephth?ys|dark\s*desert\s*queen", title, re.I):
+                    qtd = 2
                 else:
                     continue
             # Para Lucifer 2LD+ ou starter 1LD permite mínimo US$ 25; para contas comuns usa MIN_VALID_USD
@@ -267,13 +272,22 @@ def price_inventory_item(
 
         # Ajusta preço se qtd diferir em +-1 LD
         adj_price = float(off["price_usd"]) * ((qtd / off_q) ** 0.85 if off_q != qtd else 1.0)
-        # Rejeita extremos absurdos (> 3.5x do baseline) para contas normais não distorcerem P25/P50
+        # Contas com Tier S / Combo God-Tier não devem ser distorcidas por starters genéricos muito abaixo do piso
+        min_comp_sanity = float(base_res["floor_usd"]) * (0.65 if (qtd_tier_s >= 1 or has_luci) else 0.50)
+        if adj_price < min_comp_sanity and not overlap:
+            continue
         if adj_price > float(base_res["ceil_usd"]) * 3.5:
             continue
         scored.append((sim, round(adj_price, 2), off, " • ".join(tags)))
 
     scored.sort(key=lambda x: (-x[0], x[1]))
-    top_scored = scored[:12]
+    # Quando houver concorrentes com mesmo LD / combo (alta similaridade), prioriza essa camada em vez de diluir com genéricas
+    if scored:
+        max_sim = scored[0][0]
+        high_sim = [x for x in scored if x[0] >= max_sim - 20.0]
+        top_scored = high_sim[:12] if len(high_sim) >= 2 else scored[:10]
+    else:
+        top_scored = []
     comp_prices = sorted(x[1] for x in top_scored)
 
     # Fallback para incluir também contas ±1 mesmo sem Lúcifer caso não haja comps suficientes

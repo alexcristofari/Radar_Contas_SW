@@ -29,7 +29,7 @@ DEFAULT_TIERS: list[tuple[str, str, str]] = [
     ("Lucifer", "S+", "lucifer,lúcifer,luci,light demon,demon light,demônio de luz,demonio de luz,demon de luz"),
     ("Giana", "S", "giana"),
     ("Ragdoll", "S", "ragdoll,ragdol"),
-    ("Nephthys", "S", "nephthys,nephtys,nepth,nepht"),
+    ("Nephthys", "S", "nephthys,nephtys,nepth,nepht,neph"),
     ("Lora", "S", "lora"),
     ("Tian Lang", "S", "tian lang,tianlang"),
     ("Yeonhong", "S", "yeonhong,yehong"),
@@ -313,6 +313,10 @@ def init_schema(conn: sqlite3.Connection) -> None:
             "INSERT OR IGNORE INTO tier_lds (ld_canonico, tier, peso, aliases) VALUES (?, ?, ?, ?)",
             (name, tier, TIER_WEIGHT[tier], aliases),
         )
+    conn.execute(
+        "UPDATE tier_lds SET aliases='nephthys,nephtys,nepth,nepht,neph' "
+        "WHERE ld_canonico='Nephthys' AND aliases NOT LIKE '%neph,%' AND aliases NOT LIKE '%,neph%'"
+    )
     cols = {r[1] for r in conn.execute("PRAGMA table_info(anuncios)").fetchall()}
     if "discord_notificado" not in cols:
         conn.execute("ALTER TABLE anuncios ADD COLUMN discord_notificado INTEGER DEFAULT 0")
@@ -854,7 +858,7 @@ LUCIFER_COMBO_FLOOR_USD: dict[str, dict[int, tuple[int, int]]] = {
     "high": {2: (90, 145), 3: (130, 210), 4: (180, 280)},
 }
 _COMBO_TEXT_ALIASES: list[tuple[re.Pattern, str]] = [
-    (re.compile(r"\bnephth?ys\b"), "Nephthys"),
+    (re.compile(r"\bnephth?ys\b|\bneph\b"), "Nephthys"),
     (re.compile(r"\bzerath\b"), "Zerath"),
     (re.compile(r"\bmaximill?ian\b"), "Maximillian"),
     (re.compile(r"\bragdoll?\b"), "Ragdoll"),
