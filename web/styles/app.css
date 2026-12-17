@@ -608,7 +608,7 @@ input, select, textarea { caret-color: var(--accent-solid); font-family: inherit
 .toast.err { border-color: rgba(251, 113, 133, 0.6); color: var(--sem-danger); }
 
 /* Meu Estoque — Base Calibrada & Layout Espaçado */
-.inv-section { margin-top: 24px; margin-bottom: 24px; }
+.inv-section { margin-top: 32px; margin-bottom: 32px; }
 .inv-sec-head {
   display: flex;
   flex-wrap: wrap;
@@ -665,15 +665,15 @@ input, select, textarea { caret-color: var(--accent-solid); font-family: inherit
   font-variant-numeric: tabular-nums;
 }
 
-.inv-cards { display: flex; flex-direction: column; gap: 16px; }
+.inv-cards { display: flex; flex-direction: column; gap: 30px; }
 .inv-card-item {
   background: var(--bg-surface);
-  border: 1px solid var(--border);
+  border: 1px solid rgba(217, 70, 155, 0.34);
   border-radius: var(--radius-lg);
-  padding: 18px 20px;
+  padding: 22px 24px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
 }
 .inv-card-head {
   display: flex;
