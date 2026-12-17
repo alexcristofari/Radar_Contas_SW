@@ -103,6 +103,7 @@ function renderSellAllSimulator(s) {
 export function renderInventoryView(root, payload, invUiState, handlers) {
   const items = payload.inventory || [];
   const s = payload.inventory_summary || {};
+  const invEvals = payload.inventory_evals || {};
   const editItem = invUiState.editId ? items.find(x => x.id === invUiState.editId) : null;
   const src = editItem || invUiState.preset || {};
   const sellItem = invUiState.sellId ? items.find(x => x.id === invUiState.sellId) : null;
@@ -117,6 +118,7 @@ export function renderInventoryView(root, payload, invUiState, handlers) {
           : "A calibração automática ativa assim que você registrar 2+ vendas reais na mesma faixa de LD"}</p>
       </div>
       <div class="toolbar-group">
+        <button class="btn" id="btn-inv-price-check" type="button" ${activeCount ? "" : "disabled"}>${ico("search")} Prever Preços Reais (${activeCount})</button>
         <button class="btn" id="btn-inv-showcase-en" type="button" ${activeCount ? "" : "disabled"}>${ico("copy")} Copiar Vitrine EN (${activeCount})</button>
         <button class="btn btn-primary" id="btn-inv-add" type="button">${ico("plus")} Adicionar Conta</button>
       </div>
@@ -270,6 +272,7 @@ export function renderInventoryView(root, payload, invUiState, handlers) {
                     </div>
                   </td>
                 </tr>
+                ${(!isSold && invEvals[String(it.id)]) ? renderInvEvalRow(it, invEvals[String(it.id)], invUiState.expandedCompsId === it.id) : ""}
               `;
             }).join("") : `<tr><td colspan="7"><div class="empty-state">Nenhuma conta cadastrada no Meu Estoque ainda.</div></td></tr>`}
           </tbody>
@@ -277,6 +280,29 @@ export function renderInventoryView(root, payload, invUiState, handlers) {
       </div>
     </div>
   `;
+
+  const btnPriceCheck = document.getElementById("btn-inv-price-check");
+  if (btnPriceCheck) {
+    btnPriceCheck.onclick = async () => {
+      btnPriceCheck.disabled = true;
+      btnPriceCheck.innerHTML = `${ico("refresh")} Analisando Eldorado...`;
+      try {
+        const res = await apiJson("/api/inventory/price-check", "POST", { live: true });
+        showToast(`Previsão real atualizada para ${res.count || activeCount} conta(s)!`);
+        await handlers.refresh();
+      } catch (err) {
+        showToast("Erro ao prever preços: " + err.message, true);
+        btnPriceCheck.disabled = false;
+      }
+    };
+  }
+  root.querySelectorAll("[data-exp-comps]").forEach(b => {
+    b.onclick = () => {
+      const id = Number(b.dataset.expComps);
+      invUiState.expandedCompsId = invUiState.expandedCompsId === id ? null : id;
+      handlers.rerender();
+    };
+  });
 
   const btnShowcase = document.getElementById("btn-inv-showcase-en");
   if (btnShowcase) {
@@ -388,4 +414,51 @@ export function renderInventoryView(root, payload, invUiState, handlers) {
       }
     };
   });
+}
+
+function renderInvEvalRow(it, ev, isExpanded) {
+  const diag = String(ev.diagnostico || "");
+  const diagCls = diag.includes("Acima")
+    ? "tag-danger"
+    : diag.includes("Pouco acima")
+    ? "tag-gold"
+    : diag.includes("No preço real")
+    ? "tag-profit"
+    : "tag-accent";
+  const comps = Array.isArray(ev.comps) ? ev.comps : [];
+  const fProf = Math.round(ev.fast_profit_brl || 0);
+  const mProf = Math.round(ev.fair_profit_brl || 0);
+  const sProf = Math.round(ev.post_skrill_fair_brl || 0);
+
+  return `
+    <tr class="inv-eval-row">
+      <td colspan="7" style="background:rgba(255,255,255,0.025);padding:9px 14px;border-bottom:1px solid var(--border)">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px">
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">
+            <span class="tag ${diagCls}">${esc(diag)}</span>
+            <span class="muted" style="font-size:11.5px">${esc(ev.notas_calculo || "")}</span>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12px">
+            <span class="tag">⚡ Giro Rápido: <strong style="color:var(--sem-gold)">${fmtUSD(ev.fast_eld_usd)}</strong> (PA ${fmtUSD(ev.fast_pa_usd)}) &bull; ${fProf >= 0 ? "+" : ""}${fmtBRL(fProf)}</span>
+            <span class="tag tag-profit">🎯 Valor Real: <strong>${fmtUSD(ev.fair_eld_usd)}</strong> (PA ${fmtUSD(ev.fair_pa_usd)}) &bull; ${mProf >= 0 ? "+" : ""}${fmtBRL(mProf)} (pós-Skrill ${sProf >= 0 ? "+" : ""}${fmtBRL(sProf)})</span>
+            <span class="tag">💎 Teto: <strong>${fmtUSD(ev.ceil_eld_usd)}</strong> (PA ${fmtUSD(ev.ceil_pa_usd)})</span>
+            ${comps.length ? `<button class="btn btn-sm" data-exp-comps="${it.id}" type="button">${isExpanded ? "Ocultar" : `Ver ${comps.length} comps`}</button>` : ""}
+          </div>
+        </div>
+        ${isExpanded && comps.length ? `
+          <div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--border);display:flex;flex-direction:column;gap:5px">
+            ${comps.map((c, idx) => {
+              const u = safeUrl(c.url);
+              return `
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11.5px">
+                  <span><strong>#${idx + 1} ${fmtUSD(c.price_usd)}</strong> ${c.match_tag ? `<span class="tag">${esc(c.match_tag)}</span>` : ""} ${esc(c.title)}</span>
+                  ${u ? `<a class="btn btn-sm" href="${esc(u)}" target="_blank" rel="noopener">${ico("external", 11)} Eldorado</a>` : ""}
+                </div>
+              `;
+            }).join("")}
+          </div>
+        ` : ""}
+      </td>
+    </tr>
+  `;
 }

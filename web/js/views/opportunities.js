@@ -275,7 +275,7 @@ export function renderOpportunities(root, payload, st, searchQuery, handlers) {
                   </td>
                   <td>${renderRoiCell(a)}</td>
                   <td class="hide-sm">
-                    <div style="font-size:12.5px;font-weight:500">${relHours(hrs)}${st.rmode === "seen" && a.vezes_visto > 1 ? ` <span class="muted">(${a.vezes_visto}×)</span>` : ""}</div>
+                    <div style="font-size:12.5px;font-weight:500">${relHours(hrs)}${st.rmode === "seen" && a.vezes_visto > 1 ? ` <span class="muted">(${a.vezes_visto}×)</span>` : ""}${a.data_post ? ` <span class="muted" style="font-size:11px;font-weight:400">&bull; Post: ${esc(a.data_post)}</span>` : ""}</div>
                     <div class="price-sub">${esc(shortOrigin(a.origens || "—"))} • ${esc((a.vendedores || "").slice(0, 22))}</div>
                   </td>
                   <td class="num hide-mobile-act">

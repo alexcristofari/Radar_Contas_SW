@@ -289,6 +289,24 @@ def init_schema(conn: sqlite3.Connection) -> None:
             tier_sugerido TEXT DEFAULT '',
             atualizado_em TEXT DEFAULT ''
         );
+        CREATE TABLE IF NOT EXISTS inventory_price_eval (
+            inventory_id INTEGER PRIMARY KEY,
+            fast_eld_usd REAL,
+            fair_eld_usd REAL,
+            ceil_eld_usd REAL,
+            fast_pa_usd REAL,
+            fair_pa_usd REAL,
+            ceil_pa_usd REAL,
+            fast_profit_brl REAL,
+            fair_profit_brl REAL,
+            post_skrill_fair_brl REAL,
+            diagnostico TEXT DEFAULT '',
+            diff_pct REAL,
+            comps_count INTEGER DEFAULT 0,
+            comps_json TEXT DEFAULT '[]',
+            notas_calculo TEXT DEFAULT '',
+            atualizado_em TEXT DEFAULT ''
+        );
     """)
     for name, tier, aliases in DEFAULT_TIERS:
         conn.execute(
@@ -823,6 +841,14 @@ GOD_TIER_LUCIFER_HIGH = {
     "Nicki", "Veronica", "Asima", "Yeonhong", "Kovarci", "Velaska",
     "Giselle", "Dark Stark", "Valantis", "Talisman", "Narsha", "Wedjat",
 }
+LUCIFER_FLOOR_USD: dict[int, tuple[int, int]] = {
+    3: (95, 175),
+    4: (165, 290),
+    5: (270, 420),
+    6: (360, 540),
+    7: (440, 650),
+    8: (540, 780),
+}
 LUCIFER_COMBO_FLOOR_USD: dict[str, dict[int, tuple[int, int]]] = {
     "mega": {2: (180, 320), 3: (240, 390), 4: (300, 460), 5: (350, 520)},
     "high": {2: (90, 145), 3: (130, 210), 4: (180, 280)},
@@ -900,6 +926,17 @@ def estimate_resale_margin(
     if floor_overrides and qtd in floor_overrides:
         pair = floor_overrides[qtd]
 
+    lucifer_floored = False
+    if luci and qtd >= 3:
+        extra_q = max(0, min(qtd - 8, 8))
+        lpair = LUCIFER_FLOOR_USD.get(qtd) if qtd <= 8 else (540 + extra_q * 50, 780 + extra_q * 70)
+        if lpair:
+            pair = (
+                max(pair[0], lpair[0], pair[0] + 60),
+                max(pair[1], lpair[1], pair[1] + 95),
+            )
+            lucifer_floored = True
+
     combo_tier, combo_partners = detect_lucifer_combo(row)
     combo_boosted = False
     if combo_tier:
@@ -927,6 +964,8 @@ def estimate_resale_margin(
     bonus_tags = []
     if combo_boosted and combo_partners:
         bonus_tags.append(f"Combo God-Tier (Lúcifer+{combo_partners[0]})")
+    elif lucifer_floored:
+        bonus_tags.append("Lúcifer")
     elif luci:
         bonus += 0.10 if qtd == 2 else 0.20
         bonus_tags.append("Lúcifer")
@@ -1843,18 +1882,152 @@ def list_quarentena(conn: sqlite3.Connection, limit: int = 30) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+_FB_MONTHS = {
+    "jan": 1, "janeiro": 1, "january": 1, "enero": 1, "ene": 1,
+    "fev": 2, "fevereiro": 2, "feb": 2, "february": 2, "febrero": 2,
+    "mar": 3, "marco": 3, "march": 3, "marzo": 3,
+    "abr": 4, "abril": 4, "apr": 4, "april": 4,
+    "mai": 5, "maio": 5, "may": 5, "mayo": 5,
+    "jun": 6, "junho": 6, "june": 6, "junio": 6,
+    "jul": 7, "julho": 7, "july": 7, "julio": 7,
+    "ago": 8, "agosto": 8, "aug": 8, "august": 8,
+    "set": 9, "setembro": 9, "sep": 9, "sept": 9, "september": 9, "septiembre": 9,
+    "out": 10, "outubro": 10, "oct": 10, "october": 10, "octubre": 10,
+    "nov": 11, "novembro": 11, "november": 11, "noviembre": 11,
+    "dez": 12, "dezembro": 12, "dec": 12, "december": 12, "diciembre": 12,
+}
+
+
+def estimate_fb_post_age_hours(data_post: str, now_dt: datetime | None = None) -> float | None:
+    """Estima idade (horas) de timestamps relativos ou absolutos (PT/EN/ES) do Facebook."""
+    s = strip_accents(data_post or "").strip().lower()
+    if not s:
+        return None
+    if any(k in s for k in ("agora", "just now", "poucos segundos", "a few seconds")):
+        return 0.0
+    if "ontem" in s or "yesterday" in s or "ayer" in s:
+        return 24.0
+    if "uma hora" in s or "1 hora" in s or "an hour" in s:
+        return 1.0
+
+    # Relativas: min, h, d, sem/w, mes/mo, ano/yr
+    m_rel = re.search(
+        r"(?:^|\b)(\d+)\s*(min|m|h|hr|hrs|d|sem|w|mes(?:es)?|mo|mos|anos?|yrs?|y)\b",
+        s,
+    )
+    if m_rel and not re.search(r"\b(?:de|del|of)\s+[a-z]{3,}", s):
+        val = int(m_rel.group(1))
+        unit = m_rel.group(2)
+        if unit in ("min", "m"):
+            return val / 60.0
+        if unit in ("h", "hr", "hrs"):
+            return float(val)
+        if unit == "d":
+            return float(val * 24)
+        if unit in ("sem", "w"):
+            return float(val * 168)
+        if unit.startswith("mes") or unit in ("mo", "mos"):
+            return float(val * 720)
+        if unit.startswith("ano") or unit in ("yr", "yrs", "y"):
+            return float(val * 8760)
+
+    ref = now_dt or datetime.now()
+    # DD/MM/YYYY ou DD/MM
+    m_slash = re.search(r"\b(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\b", s)
+    if m_slash:
+        d, mo = int(m_slash.group(1)), int(m_slash.group(2))
+        y_raw = m_slash.group(3)
+        y = int(y_raw) + (2000 if y_raw and len(y_raw) == 2 else 0) if y_raw else ref.year
+        try:
+            dt = datetime(y, mo, d, 12, 0)
+            if not y_raw and dt > ref + timedelta(days=2):
+                dt = datetime(y - 1, mo, d, 12, 0)
+            return max(0.0, (ref - dt).total_seconds() / 3600.0)
+        except ValueError:
+            pass
+
+    # DD de mes [de YYYY] ou "19 sep [2025]"
+    m_dmy = re.search(r"\b(\d{1,2})\s*(?:de\s+|del\s+)?([a-z]{3,12})\.?(?:\s+(?:de\s+)?(\d{4}))?", s)
+    if m_dmy and m_dmy.group(2) in _FB_MONTHS:
+        d = int(m_dmy.group(1))
+        mo = _FB_MONTHS[m_dmy.group(2)]
+        y_raw = m_dmy.group(3)
+        y = int(y_raw) if y_raw else ref.year
+        try:
+            dt = datetime(y, mo, d, 12, 0)
+            if not y_raw and dt > ref + timedelta(days=2):
+                dt = datetime(y - 1, mo, d, 12, 0)
+            return max(0.0, (ref - dt).total_seconds() / 3600.0)
+        except ValueError:
+            pass
+
+    # "September 19[, 2025]" / "Sep 19"
+    m_mdy = re.search(r"\b([a-z]{3,12})\.?\s+(\d{1,2})(?:\s*,?\s*(\d{4}))?", s)
+    if m_mdy and m_mdy.group(1) in _FB_MONTHS:
+        mo = _FB_MONTHS[m_mdy.group(1)]
+        d = int(m_mdy.group(2))
+        y_raw = m_mdy.group(3)
+        y = int(y_raw) if y_raw else ref.year
+        try:
+            dt = datetime(y, mo, d, 12, 0)
+            if not y_raw and dt > ref + timedelta(days=2):
+                dt = datetime(y - 1, mo, d, 12, 0)
+            return max(0.0, (ref - dt).total_seconds() / 3600.0)
+        except ValueError:
+            pass
+
+    return None
+
+
+def cleanup_old_fb_search_zombies(conn: sqlite3.Connection, force: bool = False, max_age_hours: float = 168.0) -> int:
+    """Arquiva como vendido ('post_antigo_fb') anúncios antigos do FB puxados por busca antes do filtro de data."""
+    if not force and get_meta(conn, "cleanup_fb_old_search_v1") == "done":
+        return 0
+    rows = conn.execute(
+        "SELECT id, data_post, primeira_vez_visto, origens FROM anuncios WHERE status='ativo' AND origens LIKE 'Facebook%'"
+    ).fetchall()
+    now_dt = datetime.now()
+    now_s = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+    to_archive: list[int] = []
+    batch_start = datetime(2026, 12, 17, 3, 0)
+    batch_end = datetime(2026, 12, 17, 14, 30)
+    for r in rows:
+        dp = str(r["data_post"] or "").strip()
+        age_h = estimate_fb_post_age_hours(dp, now_dt=now_dt) if dp else None
+        if age_h is not None and age_h > max_age_hours:
+            to_archive.append(int(r["id"]))
+            continue
+        if not dp:
+            fv_dt = _parse_dt(str(r["primeira_vez_visto"] or ""))
+            if fv_dt != datetime.min and batch_start <= fv_dt <= batch_end:
+                to_archive.append(int(r["id"]))
+    if to_archive:
+        conn.executemany(
+            "UPDATE anuncios SET status='vendido', vendido_em=?, vendido_motivo='post_antigo_fb', "
+            "preco_vendido_brl=COALESCE(preco_vendido_brl, preco_brl), discord_notificado=1 "
+            "WHERE id=? AND status='ativo'",
+            [(now_s, aid) for aid in to_archive],
+        )
+    set_meta(conn, "cleanup_fb_old_search_v1", "done")
+    conn.commit()
+    return len(to_archive)
+
+
 def cleanup_legacy_bad_rows(conn: sqlite3.Connection, force: bool = False) -> dict:
     """Limpeza one-shot de linhas legadas corrompidas e migração de expiradas para vendidas (sem repost)."""
     migrated_sold = migrate_expired_to_sold(conn, force=force)
+    archived_fb_old = cleanup_old_fb_search_zombies(conn, force=force)
     if not force and get_meta(conn, "cleanup_legacy_v2") == "done":
+        tot = migrated_sold + archived_fb_old
         return {
-            "skipped": migrated_sold == 0,
+            "skipped": tot == 0,
             "ignored_ineligible": 0,
             "ignored_scrolls": 0,
             "fixed_speed_price": 0,
             "fixed_latam_suspect": 0,
             "migrated_sold": migrated_sold,
-            "total_changed": migrated_sold,
+            "archived_fb_old": archived_fb_old,
+            "total_changed": tot,
         }
 
     _, patterns = load_tier_dictionary(conn)
@@ -1910,7 +2083,7 @@ def cleanup_legacy_bad_rows(conn: sqlite3.Connection, force: bool = False) -> di
 
     set_meta(conn, "cleanup_legacy_v2", "done")
     conn.commit()
-    total_changed = ignored_ineligible + ignored_scrolls + fixed_speed_price + fixed_latam_suspect + migrated_sold
+    total_changed = ignored_ineligible + ignored_scrolls + fixed_speed_price + fixed_latam_suspect + migrated_sold + archived_fb_old
     return {
         "skipped": False,
         "ignored_ineligible": ignored_ineligible,
@@ -1918,6 +2091,7 @@ def cleanup_legacy_bad_rows(conn: sqlite3.Connection, force: bool = False) -> di
         "fixed_speed_price": fixed_speed_price,
         "fixed_latam_suspect": fixed_latam_suspect,
         "migrated_sold": migrated_sold,
+        "archived_fb_old": archived_fb_old,
         "total_changed": total_changed,
     }
 
@@ -2260,7 +2434,7 @@ def _select_effective_intl_floors(
         static_pair = g2g_floor_for_lds(q)
         if static_pair:
             lo_bound = static_pair[0] * 0.50
-            hi_bound = static_pair[0] * 2.20
+            hi_bound = static_pair[0] * 3.00
             if base_floor < lo_bound or base_floor > hi_bound:
                 base_floor = max(lo_bound, min(hi_bound, base_floor))
         floor_usd = max(10, round(float(base_floor)))
@@ -2448,6 +2622,80 @@ def apply_tier_suggestion(
 
     row = conn.execute("SELECT * FROM ld_market_value WHERE ld_canonico=?", (ld,)).fetchone()
     return dict(row) if row else {"ld_canonico": ld, "tier_atual": tier, "tier_sugerido": ""}
+
+
+def upsert_inventory_eval(conn: sqlite3.Connection, ev: dict) -> dict:
+    """Grava previsão real de mercado para uma conta específica do Meu Estoque."""
+    iid = int(ev.get("inventory_id") or 0)
+    if iid <= 0:
+        raise ValueError("inventory_id inválido")
+    now_s = ev.get("atualizado_em") or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    comps = ev.get("comps") if isinstance(ev.get("comps"), list) else []
+    comps_json = ev.get("comps_json") or json.dumps(comps[:4], ensure_ascii=False)
+    conn.execute(
+        """INSERT INTO inventory_price_eval (
+               inventory_id, fast_eld_usd, fair_eld_usd, ceil_eld_usd,
+               fast_pa_usd, fair_pa_usd, ceil_pa_usd,
+               fast_profit_brl, fair_profit_brl, post_skrill_fair_brl,
+               diagnostico, diff_pct, comps_count, comps_json, notas_calculo, atualizado_em
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(inventory_id) DO UPDATE SET
+               fast_eld_usd=excluded.fast_eld_usd,
+               fair_eld_usd=excluded.fair_eld_usd,
+               ceil_eld_usd=excluded.ceil_eld_usd,
+               fast_pa_usd=excluded.fast_pa_usd,
+               fair_pa_usd=excluded.fair_pa_usd,
+               ceil_pa_usd=excluded.ceil_pa_usd,
+               fast_profit_brl=excluded.fast_profit_brl,
+               fair_profit_brl=excluded.fair_profit_brl,
+               post_skrill_fair_brl=excluded.post_skrill_fair_brl,
+               diagnostico=excluded.diagnostico,
+               diff_pct=excluded.diff_pct,
+               comps_count=excluded.comps_count,
+               comps_json=excluded.comps_json,
+               notas_calculo=excluded.notas_calculo,
+               atualizado_em=excluded.atualizado_em""",
+        (
+            iid,
+            to_num(ev.get("fast_eld_usd")),
+            to_num(ev.get("fair_eld_usd")),
+            to_num(ev.get("ceil_eld_usd")),
+            to_num(ev.get("fast_pa_usd")),
+            to_num(ev.get("fair_pa_usd")),
+            to_num(ev.get("ceil_pa_usd")),
+            to_num(ev.get("fast_profit_brl")),
+            to_num(ev.get("fair_profit_brl")),
+            to_num(ev.get("post_skrill_fair_brl")),
+            str(ev.get("diagnostico") or ""),
+            to_num(ev.get("diff_pct")),
+            int(ev.get("comps_count") or len(comps)),
+            comps_json,
+            str(ev.get("notas_calculo") or ""),
+            now_s,
+        ),
+    )
+    conn.commit()
+    row = conn.execute("SELECT * FROM inventory_price_eval WHERE inventory_id=?", (iid,)).fetchone()
+    d = dict(row) if row else {}
+    try:
+        d["comps"] = json.loads(d.get("comps_json") or "[]")
+    except Exception:
+        d["comps"] = []
+    return d
+
+
+def list_inventory_evals(conn: sqlite3.Connection) -> dict[str, dict]:
+    """Retorna avaliações de preço do estoque indexadas por str(inventory_id)."""
+    rows = conn.execute("SELECT * FROM inventory_price_eval ORDER BY inventory_id ASC").fetchall()
+    out: dict[str, dict] = {}
+    for r in rows:
+        d = dict(r)
+        try:
+            d["comps"] = json.loads(d.get("comps_json") or "[]")
+        except Exception:
+            d["comps"] = []
+        out[str(d["inventory_id"])] = d
+    return out
 
 
 def compute_inventory_summary(conn: sqlite3.Connection, fx_rates: dict[str, float] | None = None) -> dict:

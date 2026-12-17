@@ -1216,6 +1216,7 @@ def build_dashboard_payload(conn) -> dict:
         "quarantine": sw_db.list_quarentena(conn, limit=30),
         "inventory": sw_db.list_inventory(conn, fx_rates=fx_rates),
         "inventory_summary": sw_db.compute_inventory_summary(conn, fx_rates=fx_rates),
+        "inventory_evals": sw_db.list_inventory_evals(conn),
         "market_floors_intl": sw_db.list_market_floors(conn),
         "market_floors_meta": {
             "last_run": sw_db.get_meta(conn, "market_floors_last_run"),

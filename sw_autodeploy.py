@@ -24,7 +24,7 @@ DEPLOY_LOCK = DATA_DIR / "autodeploy.lock"
 
 EXPORT_TRIGGERS = {
     "sw_html.py", "sw_db.py", "sw_fb_excel.py", "sw_parser.py", "sw_ai_parser.py",
-    "sw_market_floor.py", "sw_ld_meta.py", "tiers_ld.json",
+    "sw_market_floor.py", "sw_ld_meta.py", "sw_inventory_pricer.py", "tiers_ld.json",
 }
 WPP_TRIGGERS = {
     "sw_wpp_live.py",
@@ -37,7 +37,7 @@ WPP_TRIGGERS = {
     "sw_fb_excel.py",
     "tiers_ld.json",
 }
-WEB_TRIGGERS = {"sw_web.py", "sw_db.py", "sw_html.py", "sw_market_floor.py", "sw_ld_meta.py"}
+WEB_TRIGGERS = {"sw_web.py", "sw_db.py", "sw_html.py", "sw_market_floor.py", "sw_ld_meta.py", "sw_inventory_pricer.py"}
 
 
 def compute_actions(changed_files: list[str]) -> dict[str, bool]:

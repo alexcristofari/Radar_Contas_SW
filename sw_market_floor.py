@@ -512,11 +512,15 @@ def run_eldorado_sync(conn, include_meta: bool = True, export_html: bool = True)
         sw_db.set_meta(conn, "market_floors_last_error", "")
 
         meta_count = 0
+        inv_priced = 0
         if include_meta:
+            import sw_inventory_pricer
             import sw_ld_meta
 
             meta_res = sw_ld_meta.compute_and_save_ld_meta(conn, eld_offers=offers)
             meta_count = int(meta_res.get("saved") or 0)
+            inv_res = sw_inventory_pricer.price_all_active_inventory(conn, eld_pool=offers, fetch_live=True)
+            inv_priced = len(inv_res)
 
         if export_html:
             sw_html.export_html(conn, DEFAULT_HTML)
@@ -527,6 +531,7 @@ def run_eldorado_sync(conn, include_meta: bool = True, export_html: bool = True)
             "eldorado_rows": len(saved_eld),
             "pa_projected": proj_pa,
             "ld_meta_saved": meta_count,
+            "inv_priced": inv_priced,
             "updated_at": now_s,
         }
     except Exception as exc:

@@ -198,29 +198,7 @@ def _clean_fb_link(raw_url: str) -> str:
 
 
 def _estimate_age_hours(data_post: str) -> float | None:
-    s = (data_post or "").strip().lower()
-    if not s:
-        return None
-    if any(k in s for k in ("agora", "just now", "poucos segundos", "a few seconds")):
-        return 0.0
-    if "ontem" in s or "yesterday" in s:
-        return 24.0
-    m = re.search(r"(?:^|\b)(\d+)\s*(min|m|h|hr|hrs|d|sem|w)\b", s)
-    if not m:
-        if "uma hora" in s or "1 hora" in s:
-            return 1.0
-        return None
-    val = int(m.group(1))
-    unit = m.group(2)
-    if unit in ("min", "m"):
-        return val / 60.0
-    if unit in ("h", "hr", "hrs"):
-        return float(val)
-    if unit == "d":
-        return float(val * 24)
-    if unit in ("sem", "w"):
-        return float(val * 168)
-    return None
+    return sw_db.estimate_fb_post_age_hours(data_post)
 
 
 def _clean_fb_text(raw_text: str) -> str:
@@ -253,7 +231,8 @@ def _extract_visible_posts(page) -> list[dict]:
         }
         if (!nodes.length) return [];
         const results = [];
-        const relTimeRe = /^(?:agora|just now|ontem|yesterday|\\d+\\s*(?:min|m|h|hr|hrs|d|sem|w)\\b|há\\s+)/i;
+        const relTimeRe = /^(?:agora|just now|ontem|yesterday|ayer|\\d+\\s*(?:min|m|h|hr|hrs|d|sem|w|m[eê]s(?:es)?|mo|anos?|yrs?)\\b|h[aá]\\s+)/i;
+        const absDateRe = /^(?:(?:segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo)[^\\n]{0,18})?(?:\\d{1,2}\\s*(?:de\\s+|del\\s+)?(?:jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez|[a-z]{3,12})|\\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\s+\\d{1,2}|\\d{1,2}\\/\\d{1,2}(?:\\/\\d{2,4})?)\\b/i;
         for (const [domIdx, el] of nodes.entries()) {
             const rawText = (el.innerText || '').trim();
             const hasImages = el.querySelectorAll('img[src*="scontent"], img[src*="fbcdn"]').length > 0;
@@ -310,8 +289,8 @@ def _extract_visible_posts(page) -> list[dict]:
             }
             if (!dataPost) {
                 for (const ln of cleanLines.slice(0, 6)) {
-                    if (relTimeRe.test(ln)) {
-                        dataPost = ln.split(',')[0].trim();
+                    if (relTimeRe.test(ln) || absDateRe.test(ln)) {
+                        dataPost = ln.split(' às ')[0].split(' at ')[0].trim();
                         break;
                     }
                 }
@@ -319,8 +298,8 @@ def _extract_visible_posts(page) -> list[dict]:
             if (!dataPost) {
                 for (const sp of el.querySelectorAll('a span, abbr, span')) {
                     const t = (sp.innerText || sp.getAttribute('aria-label') || '').trim();
-                    if (t.length <= 40 && relTimeRe.test(t)) {
-                        dataPost = t.split(',')[0].trim();
+                    if (t.length >= 2 && t.length <= 45 && (relTimeRe.test(t) || absDateRe.test(t))) {
+                        dataPost = t.split(' às ')[0].split(' at ')[0].trim();
                         break;
                     }
                 }
@@ -623,14 +602,17 @@ def _search_group_queries(
                 added_round += 1
 
                 age_h = _estimate_age_hours(raw.get("data_post") or "")
-                if age_h is not None and age_h > max_age_hours:
+                # Na busca ativa por query, o Facebook mistura posts antigos/sem data fora de ordem: descartar se > 7d ou sem data!
+                if age_h is None:
+                    old_streak += 1
+                    continue
+                if age_h > max_age_hours:
                     old_streak += 1
                     if is_recent and old_streak >= 3:
                         should_stop = True
                         break
                     continue
-                elif age_h is not None:
-                    old_streak = 0
+                old_streak = 0
 
                 album_hit = any(sw_db.normalize_url(u) in known_links for u in extras)
                 v_norm = sw_db.strip_accents(vendedor).lower().strip()

@@ -261,6 +261,7 @@ class RadarWebHandler(BaseHTTPRequestHandler):
             "/api/inventory/save",
             "/api/inventory/sell",
             "/api/inventory/delete",
+            "/api/inventory/price-check",
         )
         if path not in allowed_posts:
             self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
@@ -419,6 +420,25 @@ class RadarWebHandler(BaseHTTPRequestHandler):
 
         if not DB_PATH.exists():
             self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "db_missing"})
+            return
+
+        if path == "/api/inventory/price-check":
+            client_ip = (self.client_address[0] if self.client_address else "")
+            if not _is_lan_client(client_ip):
+                self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "lan_only"})
+                return
+            if not DB_PATH.exists():
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "db_missing"})
+                return
+            import sw_inventory_pricer
+
+            conn = sw_db.get_connection(DB_PATH)
+            try:
+                evals = sw_inventory_pricer.price_all_active_inventory(conn, fetch_live=bool(body.get("live", True)))
+                sw_html.export_html(conn, HTML_PATH)
+                self._send_json(HTTPStatus.OK, {"ok": True, "count": len(evals), "inventory_evals": evals})
+            finally:
+                conn.close()
             return
 
         if path.startswith("/api/inventory/"):

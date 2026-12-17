@@ -12,7 +12,7 @@ const appState = {
   search: "",
   payload: null,
   opp: createOppState(),
-  inv: { showForm: false, editId: null, sellId: null, preset: null },
+  inv: { showForm: false, editId: null, sellId: null, preset: null, expandedCompsId: null },
   market: { subTab: "ld", srvTab: "Global", floorSrv: "Global", metaSort: "valor_score", metaFilter: "all", expandedFloorKey: null, showManualPa: false },
 };
 
