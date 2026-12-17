@@ -149,7 +149,7 @@ export async function openAccountDrawer(anuncioId, opts = {}) {
             <span class="tag ${a.tem_lucifer ? "tag-gold" : ""}">${a.qtd_lds != null ? a.qtd_lds + " LDs" : "LDs"}${a.tier_max ? " • " + esc(a.tier_max) : ""}</span>
             <span class="tag">${esc(a.servidor)}</span>
             <span class="tag">${esc(a.estagio)}</span>
-            ${isSold ? '<span class="tag tag-profit">Vendida</span>' : isExp ? '<span class="tag">Expirada (&gt;7d)</span>' : ""}
+            ${isSold ? `<span class="tag ${String(a.vendido_motivo || "").startsWith("sem_repost_") ? "tag-info" : "tag-profit"}">${String(a.vendido_motivo || "").startsWith("sem_repost_") ? "Vendida (sem repost)" : "Vendida"}</span>` : isExp ? '<span class="tag">Expirada (&gt;7d)</span>' : ""}
           </div>
           <h2 class="drawer-title">${fmtBRL(a.preco_brl)}${g.realistic_usd ? ` → ~${fmtUSD(g.realistic_usd)} G2G` : ""}</h2>
         </div>

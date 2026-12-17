@@ -7,7 +7,7 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from playwright.sync_api import TimeoutError as PwTimeoutError
 from playwright.sync_api import sync_playwright
@@ -21,6 +21,23 @@ DEFAULT_DB = BASE_DIR / "dados" / "sw_mercado.db"
 DEFAULT_OUT = BASE_DIR / "dados" / "sw_fb_raw.json"
 DEFAULT_GROUPS_FILE = BASE_DIR / "fb_groups.json"
 DEFAULT_GROUP_URL = "https://www.facebook.com/groups/184067825291662?sorting_setting=CHRONOLOGICAL"
+SEARCH_BATCH_SPACED = ("5 LD", "6 LD", "7 LD", "8 LD")
+SEARCH_BATCH_COMPACT = ("5LD", "6LD", "7LD", "8LD")
+ALL_SEARCH_QUERIES_5_8 = SEARCH_BATCH_SPACED + SEARCH_BATCH_COMPACT
+
+
+def build_group_search_url(group_url: str, query: str) -> str:
+    """Gera URL direta de busca interna dentro de um grupo do Facebook."""
+    m = re.search(r"/groups/([^/?#]+)", group_url or "", re.I)
+    gid = m.group(1) if m else "184067825291662"
+    return f"https://www.facebook.com/groups/{gid}/search/?q={quote(str(query or '').strip())}"
+
+
+def select_search_queries(batch_idx: int, run_all: bool = False) -> list[str]:
+    """Seleciona todas as 8 queries (full) ou alterna entre espaçadas (5 LD..8 LD) e juntas (5LD..8LD)."""
+    if run_all:
+        return list(ALL_SEARCH_QUERIES_5_8)
+    return list(SEARCH_BATCH_SPACED) if (int(batch_idx) % 2 == 0) else list(SEARCH_BATCH_COMPACT)
 
 
 def load_fb_groups(groups_file: Path, explicit_url: str = "") -> list[dict]:
@@ -229,8 +246,12 @@ def _extract_visible_posts(page) -> list[dict]:
     js = """
     () => {
         const feed = document.querySelector('[role="feed"]');
-        if (!feed) return [];
-        const nodes = Array.from(feed.children);
+        let nodes = feed ? Array.from(feed.children) : [];
+        if (nodes.length < 1 || !feed) {
+            const arts = Array.from(document.querySelectorAll('[role="main"] [role="article"]'));
+            if (arts.length) nodes = arts;
+        }
+        if (!nodes.length) return [];
         const results = [];
         const relTimeRe = /^(?:agora|just now|ontem|yesterday|\\d+\\s*(?:min|m|h|hr|hrs|d|sem|w)\\b|há\\s+)/i;
         for (const [domIdx, el] of nodes.entries()) {
@@ -500,6 +521,163 @@ def _scan_single_group(
     return collected, metric
 
 
+def _apply_search_recent_filter(page) -> str:
+    """Ativa filtro 'Mais recentes' / 'Most recent' na busca do grupo; senão mantém padrão (Mais vistos)."""
+    js = """
+    () => {
+        const candSel = '[role="switch"], input[type="checkbox"], [role="button"], [role="radio"], label, span';
+        const cands = Array.from(document.querySelectorAll(candSel));
+        for (const el of cands) {
+            const txt = (el.innerText || el.getAttribute('aria-label') || '').trim().toLowerCase();
+            if (!/^(?:publica[çc][õo]es\\s+mais\\s+recentes|mais\\s+recentes|most\\s+recent|recent\\s+posts|m[aá]s\\s+recientes)$/i.test(txt)) {
+                continue;
+            }
+            const sw = el.closest('[role="switch"], [role="checkbox"], [role="radio"]') || el;
+            const checked = (sw.getAttribute('aria-checked') || (sw.checked ? 'true' : '')).toLowerCase();
+            if (checked === 'true') return 'already_recent';
+            try { sw.click(); return 'recent_on'; } catch (e) {}
+            try { el.click(); return 'recent_on'; } catch (e) {}
+        }
+        return 'top_default';
+    }
+    """
+    try:
+        st = page.evaluate(js)
+        if st == "recent_on":
+            time.sleep(1.8)
+        return st
+    except Exception:
+        return "top_default"
+
+
+def _search_group_queries(
+    page,
+    grp: dict,
+    queries: list[str],
+    known_links: set[str],
+    known_sigs: set[str],
+    incremental: bool,
+    max_scrolls_per_query: int = 5,
+    max_age_hours: float = 168.0,
+) -> tuple[list[dict], list[dict], str | None]:
+    """Pesquisa ativamente termos 5-8 LD dentro do grupo usando 'Mais recentes' (ou Mais vistos padrão)."""
+    gname = grp.get("name") or "Facebook"
+    gurl = grp["url"]
+    region = str(grp.get("region") or "BR").upper()
+    def_cur = str(grp.get("default_currency") or ("BRL" if region == "BR" else "USD")).upper()
+    origem_label = "Facebook" if region == "BR" else f"Facebook ({gname.replace('FB ', '').strip()})"
+
+    found_posts: list[dict] = []
+    search_metrics: list[dict] = []
+    seen_keys: set[str] = set()
+
+    for query in queries:
+        tq0 = time.perf_counter()
+        s_url = build_group_search_url(gurl, query)
+        try:
+            page.goto(s_url, wait_until="domcontentloaded", timeout=60000)
+        except Exception:
+            search_metrics.append({"group": gname, "query": query, "sort": "goto_err", "posts": 0, "scrolls": 0, "t_total": round(time.perf_counter() - tq0, 2)})
+            continue
+        time.sleep(1.6)
+        block_reason = _check_auth_or_block(page)
+        if block_reason:
+            return found_posts, search_metrics, block_reason
+
+        try:
+            page.wait_for_selector('[role="feed"], [role="main"] [role="article"]', timeout=15000)
+        except PwTimeoutError:
+            search_metrics.append({"group": gname, "query": query, "sort": "empty", "posts": 0, "scrolls": 0, "t_total": round(time.perf_counter() - tq0, 2)})
+            continue
+
+        time.sleep(1.0)
+        sort_mode = _apply_search_recent_filter(page)
+        is_recent = sort_mode in ("recent_on", "already_recent")
+
+        q_count = 0
+        known_streak = 0
+        old_streak = 0
+        no_new_scrolls = 0
+        scrolls_used = 0
+
+        for _ in range(max_scrolls_per_query):
+            _ = _extract_visible_posts(page)
+            time.sleep(0.55)
+            batch = _extract_visible_posts(page)
+
+            added_round = 0
+            should_stop = False
+            for raw in batch:
+                clean_text = _clean_fb_text(raw.get("texto_completo") or "")
+                has_images = bool(raw.get("has_images"))
+                if len(clean_text) < 8:
+                    continue
+                clean_link = _clean_fb_link(raw.get("link_post") or "")
+                extras_raw = [_clean_fb_link(u) for u in (raw.get("links_extras") or [])]
+                extras = list(dict.fromkeys(u for u in extras_raw if u))
+                vendedor = (raw.get("vendedor") or "").strip()
+                key = clean_link or f"s:{query}|{vendedor}|{clean_text[:90]}"
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                added_round += 1
+
+                age_h = _estimate_age_hours(raw.get("data_post") or "")
+                if age_h is not None and age_h > max_age_hours:
+                    old_streak += 1
+                    if is_recent and old_streak >= 3:
+                        should_stop = True
+                        break
+                    continue
+                elif age_h is not None:
+                    old_streak = 0
+
+                album_hit = any(sw_db.normalize_url(u) in known_links for u in extras)
+                v_norm = sw_db.strip_accents(vendedor).lower().strip()
+                body_norm = re.sub(r"\s+", " ", sw_db.strip_accents(clean_text).lower()).strip()
+                sig_hit = bool(
+                    v_norm and any(sig.startswith(f"{v_norm}|") and sig.split("|", 1)[1] in body_norm for sig in known_sigs)
+                )
+                is_known = bool((clean_link and clean_link in known_links) or album_hit or sig_hit)
+                known_streak = (known_streak + 1) if is_known else 0
+
+                found_posts.append({
+                    "origem": origem_label,
+                    "region": region,
+                    "default_currency": def_cur,
+                    "vendedor": vendedor,
+                    "data_post": raw.get("data_post") or "",
+                    "link_post": clean_link,
+                    "texto_completo": clean_text,
+                    "links_extras": extras,
+                    "has_images": has_images,
+                })
+                q_count += 1
+                if incremental and known_streak >= 6:
+                    should_stop = True
+                    break
+
+            if should_stop:
+                break
+            no_new_scrolls = 0 if added_round > 0 else (no_new_scrolls + 1)
+            if no_new_scrolls >= 2:
+                break
+            scrolls_used += 1
+            page.evaluate("window.scrollBy(0, 820)")
+            time.sleep(0.85)
+
+        search_metrics.append({
+            "group": gname,
+            "query": query,
+            "sort": sort_mode,
+            "posts": q_count,
+            "scrolls": scrolls_used,
+            "t_total": round(time.perf_counter() - tq0, 2),
+        })
+
+    return found_posts, search_metrics, None
+
+
 def run_scan(
     profile_dir: Path,
     groups: list[dict],
@@ -508,26 +686,36 @@ def run_scan(
     db_path: Path | None,
     out_path: Path,
     incremental: bool = False,
+    search_5_8: bool = True,
+    search_all: bool = False,
 ) -> int:
     known_links: set[str] = set()
     known_sigs: set[str] = set()
     effective_hours = float(hours)
-    if incremental and db_path and db_path.exists():
+    search_batch_idx = 0
+    if db_path and db_path.exists():
         conn = sw_db.get_connection(db_path)
-        known_links = sw_db.get_known_fb_links(conn, limit=400)
-        known_sigs = sw_db.get_known_fb_signatures(conn, limit=350)
-        last_ts_str = sw_db.get_meta(conn, "fb_last_scan_ts")
+        raw_b = sw_db.get_meta(conn, "fb_search_batch_idx", "0")
+        try:
+            search_batch_idx = int(raw_b or 0)
+        except ValueError:
+            search_batch_idx = 0
+        if incremental:
+            known_links = sw_db.get_known_fb_links(conn, limit=400)
+            known_sigs = sw_db.get_known_fb_signatures(conn, limit=350)
+            last_ts_str = sw_db.get_meta(conn, "fb_last_scan_ts")
+            if last_ts_str:
+                try:
+                    last_dt = datetime.strptime(last_ts_str, "%Y-%m-%d %H:%M:%S")
+                    gap_h = max(0.0, (datetime.now() - last_dt).total_seconds() / 3600.0)
+                    effective_hours = min(float(hours), max(10.0, gap_h + 2.0))
+                except ValueError:
+                    pass
         conn.close()
-        if last_ts_str:
-            try:
-                last_dt = datetime.strptime(last_ts_str, "%Y-%m-%d %H:%M:%S")
-                gap_h = max(0.0, (datetime.now() - last_dt).total_seconds() / 3600.0)
-                effective_hours = min(float(hours), max(10.0, gap_h + 2.0))
-            except ValueError:
-                pass
 
     all_collected: list[dict] = []
     group_metrics: list[dict] = []
+    search_metrics: list[dict] = []
     t_run0 = time.perf_counter()
     t_boot0 = time.perf_counter()
     auth_blocked: str | None = None
@@ -554,6 +742,37 @@ def run_scan(
                 print(f"{auth_blocked} em '{grp.get('name')}'", file=sys.stderr, flush=True)
                 break
             all_collected.extend(g_posts)
+
+        if search_5_8 and not auth_blocked:
+            search_queries = select_search_queries(search_batch_idx, run_all=(search_all or not incremental))
+            search_targets = [
+                g for g in groups
+                if g.get("search_5_8", str(g.get("region") or "").upper() == "BR" or "9.5k" in str(g.get("name") or "").lower())
+            ]
+            if not search_targets and groups:
+                search_targets = groups[:1]
+            seen_collected = {
+                (p.get("link_post") or f"{p.get('vendedor','')}|{p.get('texto_completo','')[:90]}")
+                for p in all_collected
+            }
+            for sgrp in search_targets:
+                s_posts, s_mets, s_auth = _search_group_queries(
+                    page=page,
+                    grp=sgrp,
+                    queries=search_queries,
+                    known_links=known_links,
+                    known_sigs=known_sigs,
+                    incremental=incremental,
+                )
+                search_metrics.extend(s_mets)
+                for sp in s_posts:
+                    sk = sp.get("link_post") or f"{sp.get('vendedor','')}|{sp.get('texto_completo','')[:90]}"
+                    if sk not in seen_collected:
+                        seen_collected.add(sk)
+                        all_collected.append(sp)
+                if s_auth:
+                    auth_blocked = s_auth
+                    break
 
         t_feed = round(time.perf_counter() - t_feed0, 2)
         ctx.close()
@@ -582,6 +801,8 @@ def run_scan(
         conn = sw_db.get_connection(db_path)
         now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         sw_db.set_meta(conn, "fb_last_scan_ts", now_s)
+        if search_5_8:
+            sw_db.set_meta(conn, "fb_search_batch_idx", str((search_batch_idx + 1) % 2))
         sw_db.set_meta(conn, "fb_last_timings", json.dumps({
             "ts": now_s,
             "status": "ok",
@@ -591,6 +812,7 @@ def run_scan(
             "t_total": t_total,
             "scrolls_used": total_scrolls,
             "groups": group_metrics,
+            "searches": search_metrics,
         }, ensure_ascii=False))
         conn.close()
 
@@ -761,6 +983,8 @@ def main() -> None:
     parser.add_argument("--db", default=str(DEFAULT_DB), help="Caminho do banco SQLite.")
     parser.add_argument("--output", default=str(DEFAULT_OUT), help="JSON de saída.")
     parser.add_argument("--incremental", action="store_true", help="Para ao encontrar posts seguidos já salvos no SQLite.")
+    parser.add_argument("--no-search", action="store_true", help="Desativa busca ativa 5-8 LDs nos grupos.")
+    parser.add_argument("--search-all", action="store_true", help="Busca todas as 8 queries (5 LD..8 LD e 5LD..8LD) na mesma varredura.")
     args = parser.parse_args()
 
     profile_dir = Path(args.profile)
@@ -782,6 +1006,8 @@ def main() -> None:
             db_path=db_path,
             out_path=Path(args.output),
             incremental=args.incremental,
+            search_5_8=not args.no_search,
+            search_all=args.search_all,
         )
     )
 

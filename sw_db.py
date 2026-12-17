@@ -727,24 +727,52 @@ def reopen_account(conn: sqlite3.Connection, anuncio_id: int) -> bool:
 
 
 def expire_stale_accounts(conn: sqlite3.Connection, stale_hours: int = 168) -> int:
-    """Move contas ativas que não reaparecem há >= stale_hours para status='expirado' sem poluir vendidas."""
+    """Marca contas ativas que pararam de ser repostadas há >= stale_hours como vendidas (sem_repost_Nd)."""
     cutoff = datetime.now() - timedelta(hours=max(1, int(stale_hours)))
     rows = conn.execute("SELECT id, ultima_vez_visto, primeira_vez_visto FROM anuncios WHERE status='ativo'").fetchall()
-    to_expire: list[int] = []
+    to_mark: list[int] = []
     for r in rows:
         dt = _parse_dt(r["ultima_vez_visto"] or r["primeira_vez_visto"] or "")
         if dt != datetime.min and dt <= cutoff:
-            to_expire.append(int(r["id"]))
-    if not to_expire:
+            to_mark.append(int(r["id"]))
+    if not to_mark:
         return 0
     days = max(1, round(int(stale_hours) / 24))
-    motivo = f"expirado_{days}d"
+    motivo = f"sem_repost_{days}d"
+    now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     conn.executemany(
-        "UPDATE anuncios SET status='expirado', vendido_motivo=? WHERE id=? AND status='ativo'",
-        [(motivo, aid) for aid in to_expire],
+        "UPDATE anuncios SET status='vendido', vendido_em=?, vendido_motivo=?, "
+        "preco_vendido_brl=COALESCE(preco_vendido_brl, preco_brl), discord_notificado=1 "
+        "WHERE id=? AND status='ativo'",
+        [(now_s, motivo, aid) for aid in to_mark],
     )
     conn.commit()
-    return len(to_expire)
+    return len(to_mark)
+
+
+def migrate_expired_to_sold(conn: sqlite3.Connection, force: bool = False) -> int:
+    """Migração one-shot: converte contas legadas status='expirado' em status='vendido' (sem_repost_Nd)."""
+    if not force and get_meta(conn, "migrate_expired_to_sold_v1") == "done":
+        return 0
+    now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    cur = conn.execute(
+        """UPDATE anuncios
+           SET status='vendido',
+               vendido_em=COALESCE(NULLIF(vendido_em, ''), ?),
+               vendido_motivo=CASE
+                   WHEN COALESCE(vendido_motivo, '') LIKE 'expirado_%' THEN REPLACE(vendido_motivo, 'expirado_', 'sem_repost_')
+                   WHEN COALESCE(vendido_motivo, '')='' THEN 'sem_repost_7d'
+                   ELSE vendido_motivo
+               END,
+               preco_vendido_brl=COALESCE(preco_vendido_brl, preco_brl),
+               discord_notificado=1
+           WHERE status='expirado'""",
+        (now_s,),
+    )
+    changed = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+    set_meta(conn, "migrate_expired_to_sold_v1", "done")
+    conn.commit()
+    return changed
 
 
 def estimate_mid_fee_brl(price_brl: float, mid_incluso: bool) -> int:
@@ -1498,15 +1526,25 @@ def upsert_posts(conn: sqlite3.Connection, posts: list[dict], default_origem: st
 
             # Re-alerta inteligente para repost de conta quente (Foco 5-8+ / Jackpot) após >=20h ou novo vendedor
             existing_status = str(existing["status"] or "ativo").strip().lower()
-            target_status = "vendido" if existing_status == "vendido" else status
-            target_motivo = (existing["vendido_motivo"] or "") if existing_status == "vendido" else ""
+            existing_motivo = str(existing["vendido_motivo"] or "").strip().lower()
+            auto_sold = existing_status == "vendido" and (
+                existing_motivo.startswith("sem_repost_") or existing_motivo.startswith("expirado_")
+            )
+            if existing_status == "vendido" and not auto_sold:
+                target_status = "vendido"
+                target_motivo = existing["vendido_motivo"] or ""
+                target_vendido_em = existing["vendido_em"] or ""
+            else:
+                target_status = status
+                target_motivo = ""
+                target_vendido_em = ""
 
             if target_status != "vendido" and not reset_discord and int(existing["discord_notificado"] or 0) == 1:
                 prev_seen_dt = _parse_dt(existing["ultima_vez_visto"] or "")
                 cur_seen_dt = _parse_dt(coletado_em)
                 hours_since = ((cur_seen_dt - prev_seen_dt).total_seconds() / 3600.0) if (prev_seen_dt != datetime.min and cur_seen_dt != datetime.min) else 0.0
                 new_vendor_appeared = bool(vendedor and new_vendedores != (existing["vendedores"] or ""))
-                if hours_since >= 20.0 or new_vendor_appeared or existing_status == "expirado":
+                if hours_since >= 20.0 or new_vendor_appeared or existing_status == "expirado" or auto_sold:
                     probe_row = dict(existing)
                     probe_row["preco_brl"] = final_p
                     probe_row["obs_preco"] = final_obs
@@ -1521,11 +1559,11 @@ def upsert_posts(conn: sqlite3.Connection, posts: list[dict], default_origem: st
                 """UPDATE anuncios SET ultima_vez_visto=?, data_post=?, vezes_visto=vezes_visto+1, origens=?,
                    vendedores=?, servidor=?, swift_max=?, runas_speed=?, pvp_extras=?, album_url=?, link_post=?,
                    preco_brl=?, preco_inicial_brl=?, obs_preco=?, mid_incluso=MAX(mid_incluso, ?), status=?,
-                   vendido_motivo=?, discord_notificado=CASE WHEN ? THEN 0 ELSE discord_notificado END WHERE id=?""",
+                   vendido_em=?, vendido_motivo=?, discord_notificado=CASE WHEN ? THEN 0 ELSE discord_notificado END WHERE id=?""",
                 (
                     coletado_em, data_post or existing["data_post"], new_origens, new_vendedores, new_srv,
                     new_swift, new_runas, new_pvp, new_album, new_link, final_p, p_ini, final_obs, int(mid_incluso),
-                    target_status, target_motivo, reset_discord, aid,
+                    target_status, target_vendido_em, target_motivo, reset_discord, aid,
                 ),
             )
         else:
@@ -1751,15 +1789,17 @@ def list_quarentena(conn: sqlite3.Connection, limit: int = 30) -> list[dict]:
 
 
 def cleanup_legacy_bad_rows(conn: sqlite3.Connection, force: bool = False) -> dict:
-    """Limpeza one-shot de linhas legadas corrompidas (inelegíveis, pergaminhos 20 LDs, speed como preço, LATAM suspeito)."""
+    """Limpeza one-shot de linhas legadas corrompidas e migração de expiradas para vendidas (sem repost)."""
+    migrated_sold = migrate_expired_to_sold(conn, force=force)
     if not force and get_meta(conn, "cleanup_legacy_v2") == "done":
         return {
-            "skipped": True,
+            "skipped": migrated_sold == 0,
             "ignored_ineligible": 0,
             "ignored_scrolls": 0,
             "fixed_speed_price": 0,
             "fixed_latam_suspect": 0,
-            "total_changed": 0,
+            "migrated_sold": migrated_sold,
+            "total_changed": migrated_sold,
         }
 
     _, patterns = load_tier_dictionary(conn)
@@ -1815,13 +1855,14 @@ def cleanup_legacy_bad_rows(conn: sqlite3.Connection, force: bool = False) -> di
 
     set_meta(conn, "cleanup_legacy_v2", "done")
     conn.commit()
-    total_changed = ignored_ineligible + ignored_scrolls + fixed_speed_price + fixed_latam_suspect
+    total_changed = ignored_ineligible + ignored_scrolls + fixed_speed_price + fixed_latam_suspect + migrated_sold
     return {
         "skipped": False,
         "ignored_ineligible": ignored_ineligible,
         "ignored_scrolls": ignored_scrolls,
         "fixed_speed_price": fixed_speed_price,
         "fixed_latam_suspect": fixed_latam_suspect,
+        "migrated_sold": migrated_sold,
         "total_changed": total_changed,
     }
 

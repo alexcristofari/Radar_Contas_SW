@@ -63,7 +63,7 @@ export function renderMarketView(root, payload, marketState, handlers) {
         <button class="pill preset ${marketState.subTab === "ld" ? "active" : ""}" data-msub="ld" type="button">Base por LD</button>
         <button class="pill preset ${marketState.subTab === "sellers" ? "active" : ""}" data-msub="sellers" type="button">Top Fornecedores (${sellers.length})</button>
         <button class="pill preset ${marketState.subTab === "sold" ? "active" : ""}" data-msub="sold" type="button">Vendidas (${k.vendidas ?? soldList.length})</button>
-        <button class="pill preset ${marketState.subTab === "expired" ? "active" : ""}" data-msub="expired" type="button">Expiradas &gt;7d (${k.expiradas ?? expList.length})</button>
+        ${(k.expiradas ?? expList.length) > 0 ? `<button class="pill preset ${marketState.subTab === "expired" ? "active" : ""}" data-msub="expired" type="button">Expiradas &gt;7d (${k.expiradas ?? expList.length})</button>` : ""}
       </div>
     </div>
 
@@ -204,11 +204,19 @@ function renderArchiveList(rows, kind) {
             <tr><th>Status / Motivo</th><th>Conta &amp; LDs</th><th class="num">Preço</th><th class="hide-sm">Vendedor / Origem</th><th class="num">Ação</th></tr>
           </thead>
           <tbody>
-            ${rows.length ? rows.map(a => `
+            ${rows.length ? rows.map(a => {
+              const motivoLow = String(a.vendido_motivo || "").toLowerCase();
+              const isAutoSemRepost = isSold && (motivoLow.startsWith("sem_repost_") || motivoLow.startsWith("expirado_"));
+              const badgeCls = isAutoSemRepost ? "tag-info" : (isSold ? "tag-profit" : "");
+              const badgeTxt = isAutoSemRepost ? "Sem repost" : (isSold ? "Vendida" : "Expirada");
+              const motivoTxt = motivoLow.startsWith("sem_repost_")
+                ? `Sem repost (${motivoLow.replace("sem_repost_", "")})`
+                : (a.vendido_motivo || relHours(a.last_seen_hours_ago));
+              return `
               <tr class="clickable" data-aid="${a.id}">
                 <td>
-                  <span class="tag ${isSold ? "tag-profit" : ""}">${isSold ? "Vendida" : "Expirada"}</span>
-                  <div class="price-sub">${esc(a.vendido_motivo || relHours(a.last_seen_hours_ago))}</div>
+                  <span class="tag ${badgeCls}">${badgeTxt}</span>
+                  <div class="price-sub">${esc(motivoTxt)}</div>
                 </td>
                 <td>
                   <div class="meta-row"><span class="tag">${a.qtd_lds ?? "?"} LDs</span><span class="tag">${esc(a.srv_norm)}</span></div>
@@ -222,7 +230,8 @@ function renderArchiveList(rows, kind) {
                     <button class="btn btn-sm" data-act-reopen="${a.id}" type="button">${ico("history", 12)} Reabrir</button>
                   </div>
                 </td>
-              </tr>`).join("") : `<tr><td colspan="5"><div class="empty-state">Nenhum registro nesta categoria ainda.</div></td></tr>`}
+              </tr>`;
+            }).join("") : `<tr><td colspan="5"><div class="empty-state">Nenhum registro nesta categoria ainda.</div></td></tr>`}
           </tbody>
         </table>
       </div>
