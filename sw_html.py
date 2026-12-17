@@ -1086,7 +1086,7 @@ def build_dashboard_payload(conn) -> dict:
     """Monta os dados estruturados do painel a partir do banco SQLite."""
     market = sw_db.compute_market_detailed(conn)
     fx_rates = sw_db.get_fx_rates(conn)
-    floor_overrides = sw_db.get_calibrated_floor_overrides(conn)
+    floor_overrides = sw_db.get_effective_floor_overrides(conn)
     eval_details = market["eval_details"]
     rows = conn.execute("SELECT * FROM anuncios WHERE status IN ('ativo', 'vendido', 'expirado') ORDER BY id DESC").fetchall()
 
@@ -1216,6 +1216,15 @@ def build_dashboard_payload(conn) -> dict:
         "quarantine": sw_db.list_quarentena(conn, limit=30),
         "inventory": sw_db.list_inventory(conn, fx_rates=fx_rates),
         "inventory_summary": sw_db.compute_inventory_summary(conn, fx_rates=fx_rates),
+        "market_floors_intl": sw_db.list_market_floors(conn),
+        "market_floors_meta": {
+            "last_run": sw_db.get_meta(conn, "market_floors_last_run"),
+            "last_error": sw_db.get_meta(conn, "market_floors_last_error"),
+            "pa_last_run": sw_db.get_meta(conn, "pa_floors_last_run"),
+            "ld_meta_last_run": sw_db.get_meta(conn, "ld_meta_last_run"),
+            "floor_sources": sw_db.get_effective_floor_sources(conn),
+        },
+        "ld_market_value": sw_db.list_ld_market_values(conn),
     }
 
 

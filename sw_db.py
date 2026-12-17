@@ -22,8 +22,8 @@ PLATFORM_FEES: dict[str, float] = {
 }
 WITHDRAW_SPREAD_FACTOR = 0.97
 
-TIER_WEIGHT = {"S+": 100, "S": 50, "A": 25, "B": 10}
-TIER_RANK = {"S+": 4, "S": 3, "A": 2, "B": 1}
+TIER_WEIGHT = {"S+": 100, "S": 50, "A": 25, "B": 10, "C": 5}
+TIER_RANK = {"S+": 4, "S": 3, "A": 2, "B": 1, "C": 0}
 
 DEFAULT_TIERS: list[tuple[str, str, str]] = [
     ("Lucifer", "S+", "lucifer,lúcifer,luci,light demon,demon light,demônio de luz,demonio de luz,demon de luz"),
@@ -254,6 +254,40 @@ def init_schema(conn: sqlite3.Connection) -> None:
             model TEXT DEFAULT '',
             result_json TEXT NOT NULL,
             created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS market_floors_intl (
+            plataforma TEXT NOT NULL,
+            servidor TEXT NOT NULL,
+            qtd_lds INTEGER NOT NULL,
+            amostras INTEGER DEFAULT 0,
+            min_real_usd REAL,
+            p10_usd REAL,
+            p25_usd REAL,
+            p50_usd REAL,
+            p75_usd REAL,
+            top_links_json TEXT DEFAULT '[]',
+            fonte TEXT DEFAULT 'api_eldorado',
+            atualizado_em TEXT DEFAULT '',
+            PRIMARY KEY (plataforma, servidor, qtd_lds)
+        );
+        CREATE TABLE IF NOT EXISTS ld_market_value (
+            ld_canonico TEXT PRIMARY KEY,
+            tier_atual TEXT DEFAULT '',
+            amostras_eld INTEGER DEFAULT 0,
+            preco_eld_med_usd REAL,
+            premio_usd REAL,
+            rta_win_rate REAL,
+            rta_pick_rate REAL,
+            rta_role TEXT DEFAULT '',
+            rta_fonte TEXT DEFAULT '',
+            vendidos_30d INTEGER DEFAULT 0,
+            ativos_agora INTEGER DEFAULT 0,
+            taxa_giro_pct REAL DEFAULT 0,
+            preco_br_p50 REAL,
+            valor_score REAL DEFAULT 0,
+            tendencia TEXT DEFAULT '⚖️ Estável',
+            tier_sugerido TEXT DEFAULT '',
+            atualizado_em TEXT DEFAULT ''
         );
     """)
     for name, tier, aliases in DEFAULT_TIERS:
@@ -1327,6 +1361,14 @@ def compute_market_detailed(conn: sqlite3.Connection) -> dict:
         bucket_stats[bkey] = st
         summary_rows.append(st)
 
+    effective_floors = get_effective_floor_overrides(conn, server="Global")
+    floor_sources = get_effective_floor_sources(conn, server="Global")
+    eu_floors = {
+        int(r["qtd_lds"]): r
+        for r in list_market_floors(conn)
+        if r.get("servidor") == "Europa" and r.get("plataforma") == "Eldorado" and (r.get("amostras") or 0) >= 3
+    }
+
     def _build_ld_row(srv_key: str, ld_label: str, pairs: list[tuple[float, int]], s_vals_sold: list[float]) -> dict:
         svals = sorted(p for p, _ in pairs)
         p50_val = round(statistics.median(svals)) if svals else None
@@ -1334,10 +1376,22 @@ def compute_market_detailed(conn: sqlite3.Connection) -> dict:
         r_ld_vals = [p / q for p, q in pairs if q >= 1]
         r_por_ld_p50 = round(statistics.median(r_ld_vals)) if r_ld_vals else None
         ld_sort = 10 if ld_label == "10+" else int(ld_label)
-        g2g = g2g_floor_for_lds(ld_sort)
+        g2g = effective_floors.get(ld_sort) or g2g_floor_for_lds(ld_sort)
         sf = SERVER_RESALE_FACTOR.get(norm_server(srv_key), 1.0 if srv_key in ("Todos", "LATAM / Gringo") else 0.90)
-        g2g_lo = round(g2g[0] * sf) if g2g else None
-        g2g_hi = round(g2g[1] * sf) if g2g else None
+        floor_src = floor_sources.get(ld_sort, "Tabela base")
+        if srv_key == "Europa" and ld_sort in eu_floors and ld_sort not in get_calibrated_floor_overrides(conn):
+            erow = eu_floors[ld_sort]
+            elo = round(erow.get("p25_usd") or erow.get("p10_usd") or erow.get("min_real_usd") or 0)
+            ehi = round(max(elo + 40, erow.get("p50_usd") or erow.get("p75_usd") or round(elo * 1.35)))
+            if elo > 0:
+                g2g_lo, g2g_hi = elo, ehi
+                floor_src = "Eldorado Europa"
+            else:
+                g2g_lo = round(g2g[0] * sf) if g2g else None
+                g2g_hi = round(g2g[1] * sf) if g2g else None
+        else:
+            g2g_lo = round(g2g[0] * sf) if g2g else None
+            g2g_hi = round(g2g[1] * sf) if g2g else None
         return {
             "servidor": srv_key,
             "ld_label": ld_label,
@@ -1350,8 +1404,9 @@ def compute_market_detailed(conn: sqlite3.Connection) -> dict:
             "outliers_removidos": outliers_rem,
             "max": round(svals[-1]) if svals else None,
             "r_por_ld_p50": r_por_ld_p50,
-            "g2g_usd": f"US$ {g2g_lo}–{g2g_hi}" if g2g else "—",
+            "g2g_usd": f"US$ {g2g_lo}–{g2g_hi}" if g2g_lo is not None else "—",
             "g2g_net_brl": round(g2g_lo * G2G_NET_FACTOR * usd_brl) if g2g_lo else None,
+            "floor_source": floor_src,
             "vendidas_n": len(s_vals_sold),
             "vendidas_p50": round(statistics.median(s_vals_sold)) if s_vals_sold else None,
         }
@@ -2076,6 +2131,325 @@ def get_calibrated_floor_overrides(conn: sqlite3.Connection) -> dict[int, tuple[
     return overrides
 
 
+def upsert_market_floor(
+    conn: sqlite3.Connection,
+    plataforma: str,
+    servidor: str,
+    qtd_lds: int,
+    amostras: int = 0,
+    min_real_usd: float | None = None,
+    p10_usd: float | None = None,
+    p25_usd: float | None = None,
+    p50_usd: float | None = None,
+    p75_usd: float | None = None,
+    top_links: list[dict] | None = None,
+    fonte: str = "api_eldorado",
+    atualizado_em: str | None = None,
+) -> dict:
+    """Grava ou atualiza piso internacional (Eldorado/PlayerAuctions) por servidor e qtd_lds."""
+    now_s = atualizado_em or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    links_json = json.dumps(list(top_links or [])[:5], ensure_ascii=False)
+    conn.execute(
+        """INSERT INTO market_floors_intl (
+               plataforma, servidor, qtd_lds, amostras, min_real_usd, p10_usd,
+               p25_usd, p50_usd, p75_usd, top_links_json, fonte, atualizado_em
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(plataforma, servidor, qtd_lds) DO UPDATE SET
+               amostras=excluded.amostras,
+               min_real_usd=excluded.min_real_usd,
+               p10_usd=excluded.p10_usd,
+               p25_usd=excluded.p25_usd,
+               p50_usd=excluded.p50_usd,
+               p75_usd=excluded.p75_usd,
+               top_links_json=excluded.top_links_json,
+               fonte=excluded.fonte,
+               atualizado_em=excluded.atualizado_em""",
+        (
+            str(plataforma),
+            str(servidor),
+            int(qtd_lds),
+            int(amostras or 0),
+            to_num(min_real_usd),
+            to_num(p10_usd),
+            to_num(p25_usd),
+            to_num(p50_usd),
+            to_num(p75_usd),
+            links_json,
+            str(fonte or "api_eldorado"),
+            now_s,
+        ),
+    )
+    conn.commit()
+    row = conn.execute(
+        "SELECT * FROM market_floors_intl WHERE plataforma=? AND servidor=? AND qtd_lds=?",
+        (str(plataforma), str(servidor), int(qtd_lds)),
+    ).fetchone()
+    d = dict(row) if row else {}
+    try:
+        d["top_links"] = json.loads(d.get("top_links_json") or "[]")
+    except Exception:
+        d["top_links"] = []
+    return d
+
+
+def list_market_floors(conn: sqlite3.Connection) -> list[dict]:
+    """Lista pisos internacionais ordenados por servidor, qtd_lds e plataforma."""
+    rows = conn.execute(
+        "SELECT * FROM market_floors_intl ORDER BY servidor ASC, qtd_lds ASC, plataforma ASC"
+    ).fetchall()
+    out: list[dict] = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["top_links"] = json.loads(d.get("top_links_json") or "[]")
+        except Exception:
+            d["top_links"] = []
+        out.append(d)
+    return out
+
+
+def _select_effective_intl_floors(
+    conn: sqlite3.Connection, server: str = "Global", max_age_days: int = 30
+) -> tuple[dict[int, tuple[int, int]], dict[int, str]]:
+    """Resolve hierarquia de pisos: 1) Vendas reais >=2 -> 2) Eldorado/PA ao vivo -> 3) Tabela base."""
+    own = get_calibrated_floor_overrides(conn)
+    overrides: dict[int, tuple[int, int]] = dict(own)
+    sources: dict[int, str] = {q: "Vendas reais" for q in own}
+
+    cutoff = datetime.now() - timedelta(days=max(1, int(max_age_days)))
+    rows = conn.execute(
+        "SELECT * FROM market_floors_intl WHERE servidor = ? ORDER BY qtd_lds ASC",
+        (server,),
+    ).fetchall()
+    by_q: dict[int, dict[str, dict]] = {}
+    for r in rows:
+        d = dict(r)
+        dt = _parse_dt(d.get("atualizado_em") or "")
+        if dt == datetime.min or dt < cutoff:
+            continue
+        q = to_int(d.get("qtd_lds"))
+        if q is None:
+            continue
+        by_q.setdefault(q, {})[str(d.get("plataforma") or "")] = d
+
+    source_labels = {
+        "api_eldorado": "Eldorado ao vivo",
+        "assistido_pa": "PA assistido",
+        "manual": "Manual UI",
+        "projecao_eldorado": "Proj. Eldorado",
+    }
+
+    for q, plats in by_q.items():
+        if q in overrides:
+            continue
+        eld = plats.get("Eldorado")
+        pa = plats.get("PlayerAuctions")
+        chosen = None
+        if pa and str(pa.get("fonte") or "") == "manual":
+            chosen = pa
+        elif eld and ((to_int(eld.get("amostras")) or 0) >= 3 or str(eld.get("fonte") or "") == "manual"):
+            chosen = eld
+        elif pa and str(pa.get("fonte") or "") in ("assistido_pa", "manual"):
+            chosen = pa
+
+        if not chosen:
+            continue
+        base_floor = to_num(chosen.get("p25_usd")) or to_num(chosen.get("p10_usd")) or to_num(chosen.get("min_real_usd"))
+        if base_floor is None or base_floor <= 0:
+            continue
+        static_pair = g2g_floor_for_lds(q)
+        if static_pair:
+            lo_bound = static_pair[0] * 0.50
+            hi_bound = static_pair[0] * 2.20
+            if base_floor < lo_bound or base_floor > hi_bound:
+                base_floor = max(lo_bound, min(hi_bound, base_floor))
+        floor_usd = max(10, round(float(base_floor)))
+        raw_ceil = to_num(chosen.get("p50_usd")) or to_num(chosen.get("p75_usd")) or round(floor_usd * 1.35)
+        ceil_usd = max(floor_usd + 40, round(float(raw_ceil)))
+        overrides[q] = (floor_usd, ceil_usd)
+        sources[q] = source_labels.get(str(chosen.get("fonte") or ""), "Eldorado ao vivo")
+
+    return overrides, sources
+
+
+def get_effective_floor_overrides(
+    conn: sqlite3.Connection, server: str = "Global", max_age_days: int = 30
+) -> dict[int, tuple[int, int]]:
+    """Retorna pisos USD efetivos (Vendas reais >=2 -> Eldorado/PA ao vivo -> fallback estático)."""
+    overrides, _ = _select_effective_intl_floors(conn, server=server, max_age_days=max_age_days)
+    return overrides
+
+
+def get_effective_floor_sources(
+    conn: sqlite3.Connection, server: str = "Global", max_age_days: int = 30
+) -> dict[int, str]:
+    """Retorna o rótulo da fonte ativa para cada qtd_lds calibrada."""
+    _, sources = _select_effective_intl_floors(conn, server=server, max_age_days=max_age_days)
+    return sources
+
+
+def compute_br_ld_liquidity(conn: sqlite3.Connection, days: int = 30) -> dict[str, dict]:
+    """Calcula liquidez e mediana de preço real BR por LD canônico nos últimos N dias."""
+    cutoff = datetime.now() - timedelta(days=max(1, int(days)))
+    rows = conn.execute(
+        "SELECT id, status, qtd_lds, preco_brl, preco_vendido_brl, vendido_em, ultima_vez_visto, primeira_vez_visto, "
+        "lds_canonicos, moeda, idioma, obs_preco, origens FROM anuncios WHERE status IN ('ativo', 'vendido')"
+    ).fetchall()
+    agg: dict[str, dict] = {}
+    for r in rows:
+        d = dict(r)
+        if is_latam_or_foreign(d):
+            continue
+        canons = _parse_canon_lds(d.get("lds_canonicos"))
+        if not canons:
+            continue
+        st = str(d.get("status") or "ativo").lower()
+        q = to_int(d.get("qtd_lds"))
+        p_raw = to_num(d.get("preco_vendido_brl") if st == "vendido" else d.get("preco_brl"))
+        if p_raw is None and st == "vendido":
+            p_raw = to_num(d.get("preco_brl"))
+        valid_price = float(p_raw) if (p_raw and p_raw > 0 and not is_price_suspect(q, p_raw)) else None
+
+        is_recent_sold = False
+        if st == "vendido":
+            dt_sold = _parse_dt(d.get("vendido_em") or d.get("ultima_vez_visto") or d.get("primeira_vez_visto") or "")
+            is_recent_sold = (dt_sold == datetime.min) or (dt_sold >= cutoff)
+
+        for ld in set(canons):
+            cur = agg.setdefault(ld, {"vendidos_30d": 0, "ativos_agora": 0, "_prices": []})
+            if st == "ativo":
+                cur["ativos_agora"] += 1
+            elif is_recent_sold:
+                cur["vendidos_30d"] += 1
+            if valid_price is not None:
+                cur["_prices"].append(valid_price)
+
+    out: dict[str, dict] = {}
+    for ld, cur in agg.items():
+        v = cur["vendidos_30d"]
+        a = cur["ativos_agora"]
+        prices = sorted(cur["_prices"])
+        out[ld] = {
+            "vendidos_30d": v,
+            "ativos_agora": a,
+            "taxa_giro_pct": round((v / max(1, v + a)) * 100.0, 1),
+            "preco_br_p50": round(statistics.median(prices)) if prices else None,
+            "amostras_br": len(prices),
+        }
+    return out
+
+
+def upsert_ld_market_values(conn: sqlite3.Connection, rows: list[dict]) -> int:
+    """Persiste métricas combinadas de mercado (USD + RTA + liquidez BR) por LD canônico."""
+    now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    count = 0
+    for item in rows:
+        ld = str(item.get("ld_canonico") or "").strip()
+        if not ld:
+            continue
+        conn.execute(
+            """INSERT INTO ld_market_value (
+                   ld_canonico, tier_atual, amostras_eld, preco_eld_med_usd, premio_usd,
+                   rta_win_rate, rta_pick_rate, rta_role, rta_fonte,
+                   vendidos_30d, ativos_agora, taxa_giro_pct, preco_br_p50,
+                   valor_score, tendencia, tier_sugerido, atualizado_em
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(ld_canonico) DO UPDATE SET
+                   tier_atual=excluded.tier_atual,
+                   amostras_eld=excluded.amostras_eld,
+                   preco_eld_med_usd=excluded.preco_eld_med_usd,
+                   premio_usd=excluded.premio_usd,
+                   rta_win_rate=excluded.rta_win_rate,
+                   rta_pick_rate=excluded.rta_pick_rate,
+                   rta_role=excluded.rta_role,
+                   rta_fonte=excluded.rta_fonte,
+                   vendidos_30d=excluded.vendidos_30d,
+                   ativos_agora=excluded.ativos_agora,
+                   taxa_giro_pct=excluded.taxa_giro_pct,
+                   preco_br_p50=excluded.preco_br_p50,
+                   valor_score=excluded.valor_score,
+                   tendencia=excluded.tendencia,
+                   tier_sugerido=excluded.tier_sugerido,
+                   atualizado_em=excluded.atualizado_em""",
+            (
+                ld,
+                str(item.get("tier_atual") or ""),
+                int(item.get("amostras_eld") or 0),
+                to_num(item.get("preco_eld_med_usd")),
+                to_num(item.get("premio_usd")),
+                to_num(item.get("rta_win_rate")),
+                to_num(item.get("rta_pick_rate")),
+                str(item.get("rta_role") or ""),
+                str(item.get("rta_fonte") or ""),
+                int(item.get("vendidos_30d") or 0),
+                int(item.get("ativos_agora") or 0),
+                float(item.get("taxa_giro_pct") or 0.0),
+                to_num(item.get("preco_br_p50")),
+                float(item.get("valor_score") or 0.0),
+                str(item.get("tendencia") or "⚖️ Estável"),
+                str(item.get("tier_sugerido") or ""),
+                str(item.get("atualizado_em") or now_s),
+            ),
+        )
+        count += 1
+    conn.commit()
+    return count
+
+
+def list_ld_market_values(conn: sqlite3.Connection) -> list[dict]:
+    """Lista ranking de LDs por valor de mercado e meta RTA."""
+    rows = conn.execute(
+        "SELECT * FROM ld_market_value ORDER BY valor_score DESC, COALESCE(premio_usd, -9999) DESC, ld_canonico ASC"
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def apply_tier_suggestion(
+    conn: sqlite3.Connection, ld_canonico: str, new_tier: str, tiers_json_path: Path | None = None
+) -> dict | None:
+    """Aplica mudança de tier aprovada em tier_lds, ld_market_value e tiers_ld.json."""
+    ld = str(ld_canonico or "").strip()
+    tier = str(new_tier or "").strip().upper()
+    if not ld or tier not in ("S", "A", "B", "C"):
+        return None
+    peso = TIER_WEIGHT.get(tier, 5)
+    cur = conn.execute(
+        "UPDATE tier_lds SET tier=?, peso=? WHERE ld_canonico=?",
+        (tier, peso, ld),
+    )
+    if cur.rowcount == 0:
+        conn.execute(
+            "INSERT OR IGNORE INTO tier_lds (ld_canonico, tier, peso, aliases) VALUES (?, ?, ?, ?)",
+            (ld, tier, peso, ld.lower()),
+        )
+    conn.execute(
+        "UPDATE ld_market_value SET tier_atual=?, tier_sugerido='' WHERE ld_canonico=?",
+        (tier, ld),
+    )
+    conn.commit()
+
+    if tiers_json_path is None:
+        tiers_json_path = Path(__file__).resolve().parent / "tiers_ld.json"
+    if tiers_json_path.exists():
+        try:
+            data = json.loads(tiers_json_path.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                found_entry = False
+                for entry in data:
+                    if isinstance(entry, dict) and str(entry.get("ld") or "").strip().lower() == ld.lower():
+                        entry["tier"] = tier
+                        found_entry = True
+                        break
+                if not found_entry:
+                    data.append({"ld": ld, "tier": tier, "aliases": ld.lower()})
+                tiers_json_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        except Exception:
+            pass
+
+    row = conn.execute("SELECT * FROM ld_market_value WHERE ld_canonico=?", (ld,)).fetchone()
+    return dict(row) if row else {"ld_canonico": ld, "tier_atual": tier, "tier_sugerido": ""}
+
+
 def compute_inventory_summary(conn: sqlite3.Connection, fx_rates: dict[str, float] | None = None) -> dict:
     """Calcula KPIs financeiros do Meu Estoque e faixas calibradas por vendas reais."""
     rates = fx_rates or get_fx_rates(conn)
@@ -2098,9 +2472,10 @@ def compute_inventory_summary(conn: sqlite3.Connection, fx_rates: dict[str, floa
     giros = [it["dias_giro"] for it in vendidas if it.get("dias_giro") is not None]
     giro_medio = round(sum(giros) / len(giros), 1) if giros else None
 
-    overrides = get_calibrated_floor_overrides(conn)
+    overrides = get_effective_floor_overrides(conn)
+    floor_sources = get_effective_floor_sources(conn)
     calibracao = [
-        {"qtd_lds": q, "floor_usd": pair[0], "ceil_usd": pair[1]}
+        {"qtd_lds": q, "floor_usd": pair[0], "ceil_usd": pair[1], "fonte": floor_sources.get(q, "Tabela base")}
         for q, pair in sorted(overrides.items())
     ]
 
@@ -2266,7 +2641,7 @@ def get_account_detail(conn: sqlite3.Connection, anuncio_id: int) -> dict | None
     usd_brl = float(fx_rates.get("USD", USD_TO_BRL))
     market = compute_market_detailed(conn)
     ev_info = market["eval_details"].get(aid, {})
-    floor_overrides = get_calibrated_floor_overrides(conn)
+    floor_overrides = get_effective_floor_overrides(conn)
     g2g = estimate_resale_margin(d, fx_rates=fx_rates, floor_overrides=floor_overrides)
     alert = evaluate_alert(d, is_bargain=bool(ev_info.get("is_bargain")))
 

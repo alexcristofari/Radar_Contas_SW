@@ -13,7 +13,7 @@ const appState = {
   payload: null,
   opp: createOppState(),
   inv: { showForm: false, editId: null, sellId: null, preset: null },
-  market: { subTab: "ld", srvTab: "Global" },
+  market: { subTab: "ld", srvTab: "Global", floorSrv: "Global", metaSort: "valor_score", metaFilter: "all", expandedFloorKey: null, showManualPa: false },
 };
 
 function mountStaticIcons() {
@@ -77,6 +77,13 @@ function renderActiveView() {
       appState.view = "opportunities";
       renderActiveView();
     },
+    onFilterLdFromMeta: ldName => {
+      appState.search = String(ldName || "");
+      const inp = document.getElementById("global-search");
+      if (inp) inp.value = appState.search;
+      appState.view = "opportunities";
+      renderActiveView();
+    },
   };
 
   if (appState.view === "opportunities") {
@@ -91,7 +98,7 @@ function renderActiveView() {
 }
 
 function isFormBusy() {
-  return Boolean(appState.inv.showForm || appState.inv.sellId || appState.opp.popoverOpen);
+  return Boolean(appState.inv.showForm || appState.inv.sellId || appState.opp.popoverOpen || appState.market.showManualPa);
 }
 
 async function loadDashboard(silent = false) {

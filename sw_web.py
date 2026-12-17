@@ -68,6 +68,10 @@ def _read_status() -> dict:
         "fb_last_scan": None,
         "fb_last_timings": None,
         "autodeploy_last_run": None,
+        "market_floors_last_run": None,
+        "market_floors_last_error": None,
+        "pa_floors_last_run": None,
+        "ld_meta_last_run": None,
         "gemini_configured": False,
         "gemini_model": sw_ai_parser.DEFAULT_MODEL,
         "ai_parser_stats": None,
@@ -100,6 +104,10 @@ def _read_status() -> dict:
                     info["wpp_last_24h_sweep_ts"] = rows.get("wpp_last_24h_sweep_ts")
                     info["wpp_sweep_24h_requested_at"] = rows.get("wpp_sweep_24h_requested_at")
                     info["fb_last_scan"] = rows.get("fb_last_scan_ts")
+                    info["market_floors_last_run"] = rows.get("market_floors_last_run")
+                    info["market_floors_last_error"] = rows.get("market_floors_last_error")
+                    info["pa_floors_last_run"] = rows.get("pa_floors_last_run")
+                    info["ld_meta_last_run"] = rows.get("ld_meta_last_run")
                     raw_fb_t = rows.get("fb_last_timings")
                     if raw_fb_t:
                         try:
@@ -190,6 +198,29 @@ def _spawn_autodeploy(force_export: bool = False) -> bool:
         return False
 
 
+def _spawn_market_floors(include_meta: bool = True) -> bool:
+    script = BASE_DIR / "sw_market_floor.py"
+    if not script.exists():
+        return False
+    cmd = [sys.executable, str(script), "--eldorado"]
+    if include_meta:
+        cmd.append("--meta")
+    flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+    try:
+        subprocess.Popen(
+            cmd,
+            cwd=str(BASE_DIR),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=flags,
+            close_fds=True,
+        )
+        return True
+    except Exception:
+        return False
+
+
 class RadarWebHandler(BaseHTTPRequestHandler):
     server_version = "RadarSWWeb/1.0"
 
@@ -224,6 +255,9 @@ class RadarWebHandler(BaseHTTPRequestHandler):
             "/api/deploy",
             "/api/config/gemini",
             "/api/wpp-sweep-24h",
+            "/api/market-floors/refresh",
+            "/api/market-floors/manual",
+            "/api/ld-meta/apply-tier",
             "/api/inventory/save",
             "/api/inventory/sell",
             "/api/inventory/delete",
@@ -281,6 +315,106 @@ class RadarWebHandler(BaseHTTPRequestHandler):
             finally:
                 conn.close()
             self._send_json(HTTPStatus.ACCEPTED, {"ok": True, "queued": True, "requested_at": req_ts})
+            return
+
+        if path == "/api/market-floors/refresh":
+            client_ip = (self.client_address[0] if self.client_address else "")
+            if not _is_lan_client(client_ip):
+                self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "lan_only"})
+                return
+            started = _spawn_market_floors(include_meta=True)
+            if not started:
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "market_floors_spawn_failed"})
+                return
+            self._send_json(HTTPStatus.ACCEPTED, {"ok": True, "started": True})
+            return
+
+        if path == "/api/market-floors/manual":
+            client_ip = (self.client_address[0] if self.client_address else "")
+            if not _is_lan_client(client_ip):
+                self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "lan_only"})
+                return
+            if not DB_PATH.exists():
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "db_missing"})
+                return
+            plat = str(body.get("plataforma") or "PlayerAuctions").strip()
+            srv = str(body.get("servidor") or "Global").strip()
+            qtd = sw_db.to_int(body.get("qtd_lds"))
+            min_usd = sw_db.to_num(body.get("min_real_usd"))
+            p25_usd = sw_db.to_num(body.get("p25_usd"))
+            p50_usd = sw_db.to_num(body.get("p50_usd"))
+            if plat not in ("PlayerAuctions", "Eldorado") or srv not in ("Global", "Europa") or qtd not in (4, 5, 6, 7, 8, 9):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_floor_target"})
+                return
+            if min_usd is None or float(min_usd) <= 0:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_price_usd"})
+                return
+            min_v = round(float(min_usd), 2)
+            p25_v = round(float(p25_usd), 2) if (p25_usd and float(p25_usd) > 0) else min_v
+            p50_v = round(float(p50_usd), 2) if (p50_usd and float(p50_usd) > 0) else round(max(p25_v, min_v) * 1.20, 2)
+            now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            conn = sw_db.get_connection(DB_PATH)
+            try:
+                saved = sw_db.upsert_market_floor(
+                    conn,
+                    plataforma=plat,
+                    servidor=srv,
+                    qtd_lds=int(qtd),
+                    amostras=1,
+                    min_real_usd=min_v,
+                    p10_usd=min_v,
+                    p25_usd=p25_v,
+                    p50_usd=p50_v,
+                    p75_usd=p50_v,
+                    top_links=[],
+                    fonte="manual",
+                    atualizado_em=now_s,
+                )
+                if plat == "PlayerAuctions":
+                    sw_db.set_meta(conn, "pa_floors_last_run", now_s)
+                sw_html.export_html(conn, HTML_PATH)
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "floor": saved,
+                        "market_floors_intl": sw_db.list_market_floors(conn),
+                    },
+                )
+            finally:
+                conn.close()
+            return
+
+        if path == "/api/ld-meta/apply-tier":
+            client_ip = (self.client_address[0] if self.client_address else "")
+            if not _is_lan_client(client_ip):
+                self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "lan_only"})
+                return
+            if not DB_PATH.exists():
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "db_missing"})
+                return
+            ld_name = str(body.get("ld_canonico") or "").strip()
+            new_tier = str(body.get("new_tier") or "").strip().upper()
+            if not ld_name or new_tier not in ("S", "A", "B", "C"):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_tier_request"})
+                return
+            conn = sw_db.get_connection(DB_PATH)
+            try:
+                updated = sw_db.apply_tier_suggestion(conn, ld_name, new_tier, BASE_DIR / "tiers_ld.json")
+                if not updated:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "tier_apply_failed"})
+                    return
+                sw_html.export_html(conn, HTML_PATH)
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "updated": updated,
+                        "ld_market_value": sw_db.list_ld_market_values(conn),
+                    },
+                )
+            finally:
+                conn.close()
             return
 
         if not DB_PATH.exists():
@@ -528,6 +662,37 @@ def _start_windows_keep_awake():
     return _stop
 
 
+def _start_market_scheduler():
+    """Agendador leve: dispara 1x/dia após 04:15 a varredura de pisos Eldorado + Meta LDs."""
+    stop_evt = threading.Event()
+
+    def _sched_loop() -> None:
+        while not stop_evt.wait(900.0):
+            try:
+                now_dt = datetime.now()
+                if (now_dt.hour, now_dt.minute) < (4, 15):
+                    continue
+                if not DB_PATH.exists():
+                    continue
+                today_prefix = now_dt.strftime("%Y-%m-%d")
+                conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, timeout=3)
+                try:
+                    row = conn.execute(
+                        "SELECT valor FROM radar_meta WHERE chave='market_floors_last_run' LIMIT 1"
+                    ).fetchone()
+                    last_run = str(row[0] or "") if row else ""
+                finally:
+                    conn.close()
+                if not last_run.startswith(today_prefix):
+                    _spawn_market_floors(include_meta=True)
+            except Exception:
+                pass
+
+    th = threading.Thread(target=_sched_loop, name="sw_market_scheduler", daemon=True)
+    th.start()
+    return lambda: stop_evt.set()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Servidor HTTP local somente leitura do Radar SW.")
     parser.add_argument("--host", default="0.0.0.0", help="Endereço de bind (padrão: 0.0.0.0).")
@@ -535,6 +700,7 @@ def main() -> None:
     args = parser.parse_args()
 
     stop_keep_awake = _start_windows_keep_awake()
+    stop_market_sched = _start_market_scheduler()
     httpd = ThreadingHTTPServer((args.host, args.port), RadarWebHandler)
     try:
         httpd.serve_forever()
@@ -542,6 +708,7 @@ def main() -> None:
         pass
     finally:
         httpd.server_close()
+        stop_market_sched()
         stop_keep_awake()
 
 

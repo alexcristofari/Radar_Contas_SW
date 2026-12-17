@@ -1,5 +1,5 @@
-/** Visão 3: Inteligência de Mercado (Base por LD + Gráfico Comparativo + Vendidas & Expiradas). */
-import { apiJson, esc, fmtBRL, relHours, shortOrigin, showToast, wppPartnerLink } from "../api.js";
+/** Visão 3: Inteligência de Mercado (Base por LD + Pisos Ao Vivo & Meta LD + Top Fornecedores + Vendidas). */
+import { apiJson, esc, fmtBRL, fmtUSD, relHours, safeUrl, shortOrigin, showToast, wppPartnerLink } from "../api.js";
 import { ico } from "../icons.js";
 
 function renderComparativeChart(rows) {
@@ -61,6 +61,7 @@ export function renderMarketView(root, payload, marketState, handlers) {
       </div>
       <div class="toolbar-group">
         <button class="pill preset ${marketState.subTab === "ld" ? "active" : ""}" data-msub="ld" type="button">Base por LD</button>
+        <button class="pill preset ${marketState.subTab === "floors" ? "active" : ""}" data-msub="floors" type="button">Pisos &amp; Meta LD</button>
         <button class="pill preset ${marketState.subTab === "sellers" ? "active" : ""}" data-msub="sellers" type="button">Top Fornecedores (${sellers.length})</button>
         <button class="pill preset ${marketState.subTab === "sold" ? "active" : ""}" data-msub="sold" type="button">Vendidas (${k.vendidas ?? soldList.length})</button>
         ${(k.expiradas ?? expList.length) > 0 ? `<button class="pill preset ${marketState.subTab === "expired" ? "active" : ""}" data-msub="expired" type="button">Expiradas &gt;7d (${k.expiradas ?? expList.length})</button>` : ""}
@@ -93,7 +94,7 @@ export function renderMarketView(root, payload, marketState, handlers) {
                   <td class="num" style="color:var(--sem-profit)">${r.p25 != null ? fmtBRL(r.p25) : "—"}</td>
                   <td class="num"><strong>${r.p50 != null ? fmtBRL(r.p50) : "—"}</strong></td>
                   <td class="num hide-sm muted">${r.media != null ? fmtBRL(r.media) : "—"}</td>
-                  <td class="num" style="color:var(--sem-gold)">${esc(r.g2g_usd || "—")}${r.g2g_net_brl ? `<div class="price-sub">${fmtBRL(r.g2g_net_brl)} líq.</div>` : ""}</td>
+                  <td class="num" style="color:var(--sem-gold)">${esc(r.g2g_usd || "—")}${r.g2g_net_brl ? `<div class="price-sub">${fmtBRL(r.g2g_net_brl)} líq.${r.floor_source && r.floor_source !== "Tabela base" ? ` • ${esc(r.floor_source)}` : ""}</div>` : ""}</td>
                   <td class="num" style="color:var(--sem-profit)">${r.vendidas_n ? `${fmtBRL(r.vendidas_p50)} <span class="muted">(${r.vendidas_n})</span>` : "—"}</td>
                   <td class="num hide-sm muted">${r.r_por_ld_p50 != null ? `${fmtBRL(r.r_por_ld_p50)}/LD` : "—"}</td>
                 </tr>`).join("") : `<tr><td colspan="8"><div class="empty-state">Sem amostras suficientes para este recorte.</div></td></tr>`}
@@ -101,11 +102,14 @@ export function renderMarketView(root, payload, marketState, handlers) {
           </table>
         </div>
       </div>
-    ` : marketState.subTab === "sellers" ? renderTopSellers(sellers) : renderArchiveList(marketState.subTab === "sold" ? soldList : expList, marketState.subTab)}
+    ` : marketState.subTab === "floors" ? renderFloorsAndMetaTab(payload, marketState) : marketState.subTab === "sellers" ? renderTopSellers(sellers) : renderArchiveList(marketState.subTab === "sold" ? soldList : expList, marketState.subTab)}
   `;
 
   root.querySelectorAll("[data-msub]").forEach(b => { b.onclick = () => { marketState.subTab = b.dataset.msub; handlers.rerender(); }; });
   root.querySelectorAll("[data-msrv]").forEach(b => { b.onclick = () => { marketState.srvTab = b.dataset.msrv; handlers.rerender(); }; });
+  if (marketState.subTab === "floors") {
+    bindFloorsAndMetaEvents(root, marketState, handlers);
+  }
 
   root.querySelectorAll("tr[data-ld]").forEach(tr => {
     tr.onclick = () => {
@@ -237,4 +241,334 @@ function renderArchiveList(rows, kind) {
       </div>
     </div>
   `;
+}
+
+function renderFloorsAndMetaTab(payload, marketState) {
+  const floors = payload.market_floors_intl || [];
+  const fMeta = payload.market_floors_meta || {};
+  const floorSources = fMeta.floor_sources || {};
+  const fxUsd = Number(payload.fx_usd || 5.6);
+  const srv = marketState.floorSrv === "Europa" ? "Europa" : "Global";
+  const ldTargets = [5, 6, 7, 8];
+
+  const byKey = {};
+  for (const row of floors) {
+    byKey[`${row.plataforma}|${row.servidor}|${row.qtd_lds}`] = row;
+  }
+
+  const ldMetaAll = payload.ld_market_value || [];
+  const sugCount = ldMetaAll.filter(x => Boolean(x.tier_sugerido)).length;
+  const fMode = marketState.metaFilter || "all";
+  let metaRows = ldMetaAll.filter(r => {
+    if (fMode === "hot") return String(r.tendencia || "").includes("Em alta");
+    if (fMode === "arb") return String(r.tendencia || "").includes("Arbitragem");
+    if (fMode === "tierS") return r.tier_atual === "S" || r.tier_atual === "S+";
+    if (fMode === "sug") return Boolean(r.tier_sugerido);
+    return true;
+  });
+
+  const sKey = marketState.metaSort || "valor_score";
+  metaRows = metaRows.slice().sort((a, b) => {
+    if (sKey === "premio_usd") return (Number(b.premio_usd ?? -9999) - Number(a.premio_usd ?? -9999));
+    if (sKey === "rta_win_rate") return (Number(b.rta_win_rate ?? 0) - Number(a.rta_win_rate ?? 0));
+    if (sKey === "taxa_giro_pct") return (Number(b.taxa_giro_pct ?? 0) - Number(a.taxa_giro_pct ?? 0));
+    return (Number(b.valor_score ?? 0) - Number(a.valor_score ?? 0));
+  });
+
+  return `
+    <div class="toolbar" style="margin-bottom:10px">
+      <div class="toolbar-group">
+        <button class="pill ${srv === "Global" ? "active" : ""}" data-fsrv="Global" type="button">Global (Foco)</button>
+        <button class="pill ${srv === "Europa" ? "active" : ""}" data-fsrv="Europa" type="button">Europa</button>
+      </div>
+      <div class="toolbar-group">
+        <span class="muted" style="font-size:11.5px">Eldorado: <strong>${esc(fMeta.last_run || "Pendente")}</strong> &bull; PA: <strong>${esc(fMeta.pa_last_run || "Proj. Eldorado")}</strong></span>
+        <button class="btn btn-sm" id="btn-pa-manual-toggle" type="button">${ico("edit", 13)} Ajustar Piso PA</button>
+        <button class="btn btn-sm btn-primary" id="btn-refresh-floors" type="button">${ico("refresh", 13)} Atualizar Eldorado Agora</button>
+      </div>
+    </div>
+
+    ${fMeta.last_error ? `<div class="muted" style="color:var(--sem-danger);font-size:12px;margin-bottom:8px">Último aviso Eldorado: ${esc(fMeta.last_error)}</div>` : ""}
+
+    <div class="inline-form ${marketState.showManualPa ? "" : "hidden"}" id="pa-manual-form" style="margin-bottom:12px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <strong style="font-size:13.5px">Salvar Piso Manual (PlayerAuctions / Eldorado)</strong>
+        <button class="btn btn-sm" id="btn-pa-manual-close" type="button">${ico("x", 13)} Fechar</button>
+      </div>
+      <div class="form-grid-4">
+        <div class="field">
+          <label>Plataforma</label>
+          <select id="f-pm-plat">
+            <option value="PlayerAuctions">PlayerAuctions</option>
+            <option value="Eldorado">Eldorado</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Servidor</label>
+          <select id="f-pm-srv">
+            <option value="Global" ${srv === "Global" ? "selected" : ""}>Global</option>
+            <option value="Europa" ${srv === "Europa" ? "selected" : ""}>Europa</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Qtd LDs</label>
+          <select id="f-pm-qtd">
+            <option value="5">5 LDs</option>
+            <option value="6">6 LDs</option>
+            <option value="7">7 LDs</option>
+            <option value="8">8 LDs</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Piso Real (US$)</label>
+          <input id="f-pm-min" type="number" step="1" min="20" placeholder="ex: 245">
+        </div>
+        <div class="field">
+          <label>P25 US$ (opc.)</label>
+          <input id="f-pm-p25" type="number" step="1" min="20" placeholder="igual ao piso">
+        </div>
+        <div class="field">
+          <label>Mediana P50 US$ (opc.)</label>
+          <input id="f-pm-p50" type="number" step="1" min="20" placeholder="+20% auto">
+        </div>
+        <div class="field" style="grid-column:span 2;justify-content:flex-end">
+          <button class="btn btn-primary" id="btn-pa-manual-save" type="button" style="align-self:flex-start">${ico("check", 13)} Salvar Piso Manual</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="surface-panel" style="margin-bottom:14px">
+      <div style="padding:10px 14px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
+        <strong>Pisos Internacionais Ao Vivo (5–8 LDs &bull; ${esc(srv)})</strong>
+        <span class="muted" style="font-size:11.5px">Calibra automaticamente ROI do painel e Discord Modo Sniper</span>
+      </div>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Faixa</th>
+              <th class="num">Eldorado Ao Vivo</th>
+              <th class="num">PlayerAuctions</th>
+              <th class="num">Líq. Est. Eldorado</th>
+              <th>Fonte Ativa ROI</th>
+              <th class="num">Top 5 Ofertas</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${ldTargets.map(q => {
+              const eld = byKey[`Eldorado|${srv}|${q}`];
+              const pa = byKey[`PlayerAuctions|${srv}|${q}`];
+              const expKey = `${srv}|${q}`;
+              const isExp = marketState.expandedFloorKey === expKey;
+              const links = (eld && Array.isArray(eld.top_links)) ? eld.top_links : [];
+              const eldP25 = eld ? (eld.p25_usd ?? eld.min_real_usd) : null;
+              const eldNet = eldP25 ? Math.round(Number(eldP25) * 0.90 * 0.97 * fxUsd) : null;
+              const paP25 = pa ? (pa.p25_usd ?? pa.min_real_usd) : null;
+              const paBadge = !pa
+                ? ""
+                : pa.fonte === "assistido_pa"
+                ? '<span class="tag tag-profit">PA Real</span>'
+                : pa.fonte === "manual"
+                ? '<span class="tag tag-info">PA Manual</span>'
+                : '<span class="tag">Proj. Eldorado</span>';
+              const activeSrc = srv === "Global"
+                ? (floorSources[q] || "Tabela base")
+                : (eld && (eld.amostras || 0) >= 3 ? "Eldorado Europa" : "Tabela Europa");
+              return `
+                <tr>
+                  <td><strong>${q} LDs</strong></td>
+                  <td class="num">
+                    ${eld ? `<strong style="color:var(--sem-gold)">US$ ${Math.round(eldP25)}–${Math.round(eld.p50_usd || eldP25)}</strong><div class="price-sub">Mín US$ ${Math.round(eld.min_real_usd || eldP25)} &bull; ${eld.amostras || 0} ofertas</div>` : '<span class="muted">Sem coleta</span>'}
+                  </td>
+                  <td class="num">
+                    ${pa ? `<strong>US$ ${Math.round(paP25)}–${Math.round(pa.p50_usd || paP25)}</strong><div class="price-sub">${paBadge}</div>` : '<span class="muted">—</span>'}
+                  </td>
+                  <td class="num" style="color:var(--sem-profit)">${eldNet != null ? `${fmtBRL(eldNet)} <span class="muted">(piso)</span>` : "—"}</td>
+                  <td><span class="tag ${activeSrc === "Tabela base" ? "" : "tag-accent"}">${esc(activeSrc)}</span></td>
+                  <td class="num">
+                    ${links.length ? `<button class="btn btn-sm" data-exp-floor="${esc(expKey)}" type="button">${isExp ? "Ocultar" : `Ver ${links.length}`}</button>` : '<span class="muted">—</span>'}
+                  </td>
+                </tr>
+                ${isExp && links.length ? `
+                  <tr>
+                    <td colspan="6" style="background:rgba(255,255,255,0.02);padding:10px 14px">
+                      <div style="display:flex;flex-direction:column;gap:6px">
+                        ${links.map((lk, idx) => {
+                          const u = safeUrl(lk.url);
+                          return `
+                            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12px">
+                              <span><strong>#${idx + 1} ${fmtUSD(lk.price_usd)}</strong> &bull; ${esc(lk.title)}${lk.seller ? ` <span class="muted">(${esc(lk.seller)})</span>` : ""}</span>
+                              ${u ? `<a class="btn btn-sm" href="${esc(u)}" target="_blank" rel="noopener">${ico("external", 12)} Abrir</a>` : ""}
+                            </div>
+                          `;
+                        }).join("")}
+                      </div>
+                    </td>
+                  </tr>
+                ` : ""}
+              `;
+            }).join("")}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="surface-panel">
+      <div style="padding:10px 14px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+        <div>
+          <strong>Ranking LDs Mais Valiosos &amp; Meta RTA (${metaRows.length})</strong>
+          <div class="muted" style="font-size:11.5px">Cruza prêmio USD na Eldorado + meta RTA + giro real no Brasil &bull; Clique na linha para buscar em Oportunidades</div>
+        </div>
+        <div class="toolbar-group">
+          <button class="pill ${fMode === "all" ? "active" : ""}" data-mfilt="all" type="button">Todos (${ldMetaAll.length})</button>
+          <button class="pill ${fMode === "hot" ? "active" : ""}" data-mfilt="hot" type="button">Em alta</button>
+          <button class="pill ${fMode === "arb" ? "active" : ""}" data-mfilt="arb" type="button">Arbitragem BR</button>
+          <button class="pill ${fMode === "tierS" ? "active" : ""}" data-mfilt="tierS" type="button">Tier S</button>
+          ${sugCount ? `<button class="pill ${fMode === "sug" ? "active" : ""}" data-mfilt="sug" type="button">Sugestões (${sugCount})</button>` : ""}
+          <select id="sel-meta-sort" style="height:28px;font-size:12px">
+            <option value="valor_score" ${sKey === "valor_score" ? "selected" : ""}>Ordenar: Score</option>
+            <option value="premio_usd" ${sKey === "premio_usd" ? "selected" : ""}>Ordenar: Prêmio USD</option>
+            <option value="rta_win_rate" ${sKey === "rta_win_rate" ? "selected" : ""}>Ordenar: RTA WR</option>
+            <option value="taxa_giro_pct" ${sKey === "taxa_giro_pct" ? "selected" : ""}>Ordenar: Giro BR</option>
+          </select>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>LD &amp; Tier</th>
+              <th class="num">Prêmio USD Eldorado</th>
+              <th class="num">Meta RTA (WR / PR)</th>
+              <th class="num">Giro BR (30d)</th>
+              <th class="num hide-sm">Preço BR P50</th>
+              <th>Tendência</th>
+              <th class="num">Score / Tier</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${metaRows.length ? metaRows.map(m => {
+              const prem = m.premio_usd;
+              const premStr = prem == null ? "—" : `${prem >= 0 ? "+" : "-"}US$ ${Math.abs(Math.round(prem))}`;
+              const premCls = prem != null && prem >= 25 ? "roi-pos" : prem != null && prem <= -20 ? "roi-warn" : "";
+              const tierCls = (m.tier_atual === "S+" || m.tier_atual === "S") ? "tag-gold" : m.tier_atual === "A" ? "tag-accent" : "";
+              const tendStr = String(m.tendencia || "⚖️ Estável");
+              const tendCls = tendStr.includes("Arbitragem") ? "tag-profit" : tendStr.includes("Em alta") ? "tag-gold" : tendStr.includes("Frio") ? "tag-danger" : "";
+              return `
+                <tr class="clickable" data-meta-ld="${esc(m.ld_canonico)}">
+                  <td>
+                    <div style="display:flex;align-items:center;gap:6px">
+                      <strong>${esc(m.ld_canonico)}</strong>
+                      <span class="tag ${tierCls}">Tier ${esc(m.tier_atual || "?")}</span>
+                    </div>
+                    ${m.rta_role ? `<div class="price-sub">${esc(m.rta_role)}</div>` : ""}
+                  </td>
+                  <td class="num">
+                    <span class="roi-main ${premCls}">${esc(premStr)}</span>
+                    ${m.amostras_eld ? `<div class="price-sub">Med US$ ${Math.round(m.preco_eld_med_usd || 0)} (${m.amostras_eld}x)</div>` : '<div class="price-sub">Sem amostra</div>'}
+                  </td>
+                  <td class="num">
+                    ${m.rta_win_rate != null ? `<strong>${Number(m.rta_win_rate).toFixed(1)}%</strong> WR<div class="price-sub">${Number(m.rta_pick_rate || 0).toFixed(1)}% PR</div>` : '<span class="muted">—</span>'}
+                  </td>
+                  <td class="num">
+                    <strong>${Number(m.taxa_giro_pct || 0).toFixed(0)}%</strong>
+                    <div class="price-sub">${m.vendidos_30d || 0}V / ${m.ativos_agora || 0}A</div>
+                  </td>
+                  <td class="num hide-sm">${m.preco_br_p50 != null ? fmtBRL(m.preco_br_p50) : "—"}</td>
+                  <td><span class="tag ${tendCls}">${esc(tendStr)}</span></td>
+                  <td class="num" onclick="event.stopPropagation()">
+                    <strong>${Math.round(m.valor_score || 0)}</strong><span class="muted">/100</span>
+                    ${m.tier_sugerido ? `<div style="margin-top:4px"><button class="btn btn-sm btn-gold" data-apply-ld="${esc(m.ld_canonico)}" data-apply-tier="${esc(m.tier_sugerido)}" type="button">Aplicar Tier ${esc(m.tier_sugerido)}</button></div>` : ""}
+                  </td>
+                </tr>
+              `;
+            }).join("") : `<tr><td colspan="7"><div class="empty-state">Clique em "Atualizar Eldorado Agora" para calcular o ranking completo.</div></td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+function bindFloorsAndMetaEvents(root, marketState, handlers) {
+  root.querySelectorAll("[data-fsrv]").forEach(b => {
+    b.onclick = () => { marketState.floorSrv = b.dataset.fsrv; handlers.rerender(); };
+  });
+  root.querySelectorAll("[data-exp-floor]").forEach(b => {
+    b.onclick = () => {
+      marketState.expandedFloorKey = marketState.expandedFloorKey === b.dataset.expFloor ? null : b.dataset.expFloor;
+      handlers.rerender();
+    };
+  });
+  root.querySelectorAll("[data-mfilt]").forEach(b => {
+    b.onclick = () => { marketState.metaFilter = b.dataset.mfilt; handlers.rerender(); };
+  });
+  const sortSel = root.querySelector("#sel-meta-sort");
+  if (sortSel) {
+    sortSel.onchange = e => { marketState.metaSort = e.target.value; handlers.rerender(); };
+  }
+  const btnManualToggle = root.querySelector("#btn-pa-manual-toggle");
+  if (btnManualToggle) {
+    btnManualToggle.onclick = () => { marketState.showManualPa = !marketState.showManualPa; handlers.rerender(); };
+  }
+  const btnManualClose = root.querySelector("#btn-pa-manual-close");
+  if (btnManualClose) {
+    btnManualClose.onclick = () => { marketState.showManualPa = false; handlers.rerender(); };
+  }
+  const btnManualSave = root.querySelector("#btn-pa-manual-save");
+  if (btnManualSave) {
+    btnManualSave.onclick = async () => {
+      const minUsd = Number(document.getElementById("f-pm-min")?.value || 0);
+      if (!minUsd || minUsd <= 0) { showToast("Informe o Piso Real em US$.", true); return; }
+      const p25Val = document.getElementById("f-pm-p25")?.value.trim();
+      const p50Val = document.getElementById("f-pm-p50")?.value.trim();
+      try {
+        await apiJson("/api/market-floors/manual", "POST", {
+          plataforma: document.getElementById("f-pm-plat")?.value || "PlayerAuctions",
+          servidor: document.getElementById("f-pm-srv")?.value || "Global",
+          qtd_lds: Number(document.getElementById("f-pm-qtd")?.value || 5),
+          min_real_usd: minUsd,
+          p25_usd: p25Val ? Number(p25Val) : null,
+          p50_usd: p50Val ? Number(p50Val) : null,
+        });
+        marketState.showManualPa = false;
+        showToast("Piso manual salvo e ROI recalibrado!");
+        await handlers.refresh();
+      } catch (err) { showToast(err.message, true); }
+    };
+  }
+  const btnRefreshFloors = root.querySelector("#btn-refresh-floors");
+  if (btnRefreshFloors) {
+    btnRefreshFloors.onclick = async () => {
+      btnRefreshFloors.disabled = true;
+      try {
+        await apiJson("/api/market-floors/refresh", "POST", {});
+        showToast("Coleta Eldorado + Meta RTA iniciada! Atualizando em ~10s...");
+        setTimeout(() => handlers.refresh(), 10000);
+      } catch (err) {
+        showToast(err.message, true);
+        btnRefreshFloors.disabled = false;
+      }
+    };
+  }
+  root.querySelectorAll("[data-meta-ld]").forEach(tr => {
+    tr.onclick = () => handlers.onFilterLdFromMeta(tr.dataset.metaLd);
+  });
+  root.querySelectorAll("[data-apply-ld]").forEach(b => {
+    b.onclick = async e => {
+      e.stopPropagation();
+      b.disabled = true;
+      try {
+        await apiJson("/api/ld-meta/apply-tier", "POST", {
+          ld_canonico: b.dataset.applyLd,
+          new_tier: b.dataset.applyTier,
+        });
+        showToast(`${b.dataset.applyLd} atualizado para Tier ${b.dataset.applyTier}!`);
+        await handlers.refresh();
+      } catch (err) {
+        showToast(err.message, true);
+        b.disabled = false;
+      }
+    };
+  });
 }

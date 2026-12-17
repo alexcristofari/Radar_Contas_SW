@@ -101,10 +101,14 @@ def _build_whatsapp_quick_link(row: dict) -> str:
     return f"https://wa.me/55{m.group(1)}{m.group(2)}{m.group(3)}?text={urllib.parse.quote(msg)}"
 
 
-def classify_account(row: dict, fx_rates: dict[str, float] | None = None) -> tuple[str, int, int, str]:
+def classify_account(
+    row: dict,
+    fx_rates: dict[str, float] | None = None,
+    floor_overrides: dict[int, tuple[int, int]] | None = None,
+) -> tuple[str, int, int, str]:
     """Retorna (ping_mention, embed_color, sort_rank, tier)."""
     alert = sw_db.evaluate_alert(row, is_bargain=bool(row.get("is_bargain")))
-    g2g = sw_db.estimate_resale_margin(row, fx_rates=fx_rates)
+    g2g = sw_db.estimate_resale_margin(row, fx_rates=fx_rates, floor_overrides=floor_overrides)
     is_sniper, mention = evaluate_sniper_ping(row, g2g, alert)
     tier = alert["tier"]
     color = TIER_COLORS.get(tier, COLOR_NORMAL)
@@ -123,9 +127,13 @@ def _clip(text: str, limit: int = 1000) -> str:
     return (t[: limit - 3] + "...") if len(t) > limit else t
 
 
-def build_embed(row: dict, fx_rates: dict[str, float] | None = None) -> tuple[dict, str, int]:
+def build_embed(
+    row: dict,
+    fx_rates: dict[str, float] | None = None,
+    floor_overrides: dict[int, tuple[int, int]] | None = None,
+) -> tuple[dict, str, int]:
     alert = sw_db.evaluate_alert(row, is_bargain=bool(row.get("is_bargain")))
-    g2g = sw_db.estimate_resale_margin(row, fx_rates=fx_rates)
+    g2g = sw_db.estimate_resale_margin(row, fx_rates=fx_rates, floor_overrides=floor_overrides)
     is_sniper, mention = evaluate_sniper_ping(row, g2g, alert)
     tier = alert["tier"]
     color = TIER_COLORS.get(tier, COLOR_NORMAL)
@@ -204,10 +212,14 @@ def _embed_size(embed: dict) -> int:
     return len(json.dumps(embed, ensure_ascii=False))
 
 
-def build_payloads(accounts: list[dict], fx_rates: dict[str, float] | None = None) -> list[tuple[dict, list[tuple[int, float | None]]]]:
+def build_payloads(
+    accounts: list[dict],
+    fx_rates: dict[str, float] | None = None,
+    floor_overrides: dict[int, tuple[int, int]] | None = None,
+) -> list[tuple[dict, list[tuple[int, float | None]]]]:
     decorated = []
     for row in accounts:
-        embed, mention, rank = build_embed(row, fx_rates=fx_rates)
+        embed, mention, rank = build_embed(row, fx_rates=fx_rates, floor_overrides=floor_overrides)
         p_num = sw_db.to_num(row.get("preco_brl"))
         decorated.append((rank, p_num if p_num is not None else 999999999, row["id"], p_num, mention, embed))
     decorated.sort(key=lambda x: (x[0], x[1], x[2]))
@@ -269,8 +281,9 @@ def post_webhook(webhook_url: str, payload: dict) -> int:
 
 def dispatch_pending(conn, webhook_url: str, limit: int | None = None, dry_run: bool = False) -> dict:
     fx_rates = sw_db.get_fx_rates(conn)
+    floor_overrides = sw_db.get_effective_floor_overrides(conn)
     pending = sw_db.get_pending_discord_accounts(conn, limit=limit)
-    payloads = build_payloads(pending, fx_rates=fx_rates)
+    payloads = build_payloads(pending, fx_rates=fx_rates, floor_overrides=floor_overrides)
     urgent_count = sum(len(ids) for p, ids in payloads if p["content"])
     silent_count = sum(len(ids) for p, ids in payloads if not p["content"])
 
