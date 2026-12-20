@@ -742,6 +742,9 @@ def parse_qtd_lds(chunk: str) -> int | None:
             v = int(m.group(1))
             if idx == 0:
                 before_on_line = chunk[line_start:m.start()]
+                if v == 5 and re.search(r"\bnat\s*$", before_on_line, re.I):
+                    # Evita ler "NAT 5 LD LAIMA" (1 monstro LD 5*) como conta de 5 LDs
+                    continue
                 if (m.group(0).lstrip().startswith("+") or re.search(r"\+\s*$", before_on_line)) and LD_LEXICON_RE.search(before_on_line):
                     # Soma parcial explícita: ex. "DESAPEGO GIANA + 2 LDS" -> 1 + 2 = 3; "Velaska + Lucifer + 4 LDs" -> 2 + 4 = 6
                     n_before = len({x.group(0).lower() for x in LD_LEXICON_RE.finditer(before_on_line)})

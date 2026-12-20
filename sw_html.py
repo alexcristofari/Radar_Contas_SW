@@ -1115,6 +1115,19 @@ def build_dashboard_payload(conn) -> dict:
         last_seen_ts = int(last_dt.timestamp() * 1000) if last_dt != datetime.min else added_ts
         added_hours_ago = round(max(0.0, (now_dt - added_dt).total_seconds() / 3600.0), 2) if added_dt != datetime.min else None
         last_seen_hours_ago = round(max(0.0, (now_dt - last_dt).total_seconds() / 3600.0), 2) if last_dt != datetime.min else added_hours_ago
+        norm_dp = sw_db.normalize_post_date_str(
+            d.get("data_post") or "",
+            ref_dt=added_dt if added_dt != datetime.min else (last_dt if last_dt != datetime.min else now_dt),
+        )
+        post_dt = sw_db._parse_dt(norm_dp)
+        if post_dt != datetime.min:
+            post_hours_ago = round(max(0.0, (now_dt - post_dt).total_seconds() / 3600.0), 2)
+            post_ts = int(post_dt.timestamp() * 1000)
+            post_date_label = post_dt.strftime("%d/%m %H:%M") if (":" in norm_dp) else post_dt.strftime("%d/%m")
+        else:
+            post_hours_ago = last_seen_hours_ago
+            post_ts = last_seen_ts
+            post_date_label = ""
 
         g2g = sw_db.estimate_resale_margin(d, fx_rates=fx_rates, floor_overrides=floor_overrides)
         if is_sold:
@@ -1183,7 +1196,10 @@ def build_dashboard_payload(conn) -> dict:
             "pvp_extras": d.get("pvp_extras") or "",
             "vendedores": d.get("vendedor_principal") or d.get("vendedores") or "",
             "origens": d.get("origens") or "",
-            "data_post": d.get("data_post") or "",
+            "data_post": norm_dp or d.get("data_post") or "",
+            "post_date_label": post_date_label,
+            "post_hours_ago": post_hours_ago,
+            "post_ts": post_ts,
             "primeira_vez_visto": first_seen,
             "ultima_vez_visto": last_seen,
             "vezes_visto": int(d.get("vezes_visto") or 1),

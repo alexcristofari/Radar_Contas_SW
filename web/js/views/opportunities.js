@@ -39,7 +39,10 @@ export function createOppState() {
 function applyPreset(st, preset) {
   st.preset = preset;
   if (preset === "recent") st.sort = "recent";
-  else if (preset === "roi") st.sort = "roi_combo";
+  else if (preset === "roi") {
+    st.sort = "roi_combo";
+    if (st.window === "all") st.window = "48";
+  }
   else if (preset === "focus") st.sort = "prio";
   else if (preset === "targets") st.sort = "prio";
 }
@@ -84,6 +87,7 @@ function filterAccounts(accounts, st, searchQuery) {
 function sortAccounts(list, st) {
   const numOrInf = (v, desc = false) => (v == null ? (desc ? -1e12 : 1e12) : v);
   const roiOk = a => !a.foreign && !a.g2g_suspect;
+  const isFresh = a => (a.last_seen_hours_ago != null && a.last_seen_hours_ago <= 48);
   return list.slice().sort((a, b) => {
     if (st.sort === "recent") {
       if (st.rmode === "seen") return (b.last_seen_ts - a.last_seen_ts) || (b.id - a.id);
@@ -93,15 +97,24 @@ function sortAccounts(list, st) {
       const va = roiOk(a) && a.g2g_roi_rank_score != null;
       const vb = roiOk(b) && b.g2g_roi_rank_score != null;
       if (va !== vb) return va ? -1 : 1;
+      const fa = isFresh(a);
+      const fb = isFresh(b);
+      if (fa !== fb) return fa ? -1 : 1;
       return numOrInf(b.g2g_roi_rank_score, true) - numOrInf(a.g2g_roi_rank_score, true);
     }
     if (st.sort === "roi_desc") {
       const va = roiOk(a) && a.g2g_roi_mid != null;
       const vb = roiOk(b) && b.g2g_roi_mid != null;
       if (va !== vb) return va ? -1 : 1;
+      const fa = isFresh(a);
+      const fb = isFresh(b);
+      if (fa !== fb) return fa ? -1 : 1;
       return numOrInf(b.g2g_roi_mid, true) - numOrInf(a.g2g_roi_mid, true);
     }
     if (st.sort === "profit_desc") {
+      const fa = isFresh(a);
+      const fb = isFresh(b);
+      if (fa !== fb) return fa ? -1 : 1;
       return numOrInf(b.g2g_profit_mid, true) - numOrInf(a.g2g_profit_mid, true);
     }
     if (st.sort === "price_asc") {
@@ -122,6 +135,10 @@ function renderStatusTags(a) {
   else if (a.urgent) tags.push('<span class="tag tag-profit">Alvo</span>');
   if (a.swift_max && a.swift_max >= 225) tags.push(`<span class="tag tag-info">Swift ${a.swift_max}</span>`);
   if (a.added_hours_ago != null && a.added_hours_ago <= 6) tags.push('<span class="tag tag-profit">Nova</span>');
+  else if (a.last_seen_hours_ago != null && a.last_seen_hours_ago >= 48) {
+    const daysOld = Math.max(2, Math.round(a.last_seen_hours_ago / 24));
+    tags.push(`<span class="tag ${a.last_seen_hours_ago >= 96 ? "tag-danger" : ""}">Antiga (${daysOld}d)</span>`);
+  }
   if (a.is_latam) tags.push('<span class="tag">LATAM</span>');
   return tags.join("");
 }
@@ -275,7 +292,7 @@ export function renderOpportunities(root, payload, st, searchQuery, handlers) {
                   </td>
                   <td>${renderRoiCell(a)}</td>
                   <td class="hide-sm">
-                    <div style="font-size:12.5px;font-weight:500">${relHours(hrs)}${st.rmode === "seen" && a.vezes_visto > 1 ? ` <span class="muted">(${a.vezes_visto}×)</span>` : ""}${a.data_post ? ` <span class="muted" style="font-size:11px;font-weight:400">&bull; Post: ${esc(a.data_post)}</span>` : ""}</div>
+                    <div style="font-size:12.5px;font-weight:500">Visto ${relHours(hrs)}${st.rmode === "seen" && a.vezes_visto > 1 ? ` <span class="muted">(${a.vezes_visto}×)</span>` : ""}${a.post_date_label ? ` <span class="muted" style="font-size:11px;font-weight:400">&bull; Post ${esc(a.post_date_label)}</span>` : ""}</div>
                     <div class="price-sub">${esc(shortOrigin(a.origens || "—"))} • ${esc((a.vendedores || "").slice(0, 22))}</div>
                   </td>
                   <td class="num hide-mobile-act">

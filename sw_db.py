@@ -1547,8 +1547,10 @@ def upsert_posts(conn: sqlite3.Connection, posts: list[dict], default_origem: st
         swift_max = to_int(item.get("swift_max"))
         runas_speed = str(item.get("runas_speed") or "").strip()
         pvp_extras = str(item.get("pvp_extras") or item.get("extras") or "").strip()
-        data_post = str(item.get("data_post") or "").strip()
+        raw_data_post = str(item.get("data_post") or "").strip()
         coletado_em = str(item.get("coletado_em") or now_str).strip()
+        ref_col_dt = _parse_dt(coletado_em)
+        data_post = normalize_post_date_str(raw_data_post, ref_dt=ref_col_dt if ref_col_dt != datetime.min else datetime.now())
         obs_raw = str(item.get("obs_preco") or item.get("preco_texto") or "").strip()
         mid_incluso = detect_mid_incluso(item, obs_raw)
         foreign = is_foreign(item, preco_brl, obs_raw)
@@ -1653,13 +1655,24 @@ def upsert_posts(conn: sqlite3.Connection, posts: list[dict], default_origem: st
                         if "♻️ Repost" not in final_obs:
                             final_obs = f"♻️ Repost | {final_obs}".strip(" |")
 
+            ex_dp_norm = normalize_post_date_str(
+                str(existing["data_post"] or ""),
+                ref_dt=_parse_dt(str(existing["primeira_vez_visto"] or existing["ultima_vez_visto"] or "")),
+            )
+            new_dp_dt = _parse_dt(data_post)
+            ex_dp_dt = _parse_dt(ex_dp_norm)
+            if new_dp_dt != datetime.min and (ex_dp_dt == datetime.min or new_dp_dt >= ex_dp_dt):
+                final_data_post = data_post
+            else:
+                final_data_post = ex_dp_norm or data_post
+
             conn.execute(
                 """UPDATE anuncios SET ultima_vez_visto=?, data_post=?, vezes_visto=vezes_visto+1, origens=?,
                    vendedores=?, servidor=?, swift_max=?, runas_speed=?, pvp_extras=?, album_url=?, link_post=?,
                    preco_brl=?, preco_inicial_brl=?, obs_preco=?, mid_incluso=MAX(mid_incluso, ?), status=?,
                    vendido_em=?, vendido_motivo=?, discord_notificado=CASE WHEN ? THEN 0 ELSE discord_notificado END WHERE id=?""",
                 (
-                    coletado_em, data_post or existing["data_post"], new_origens, new_vendedores, new_srv,
+                    coletado_em, final_data_post, new_origens, new_vendedores, new_srv,
                     new_swift, new_runas, new_pvp, new_album, new_link, final_p, p_ini, final_obs, int(mid_incluso),
                     target_status, target_vendido_em, target_motivo, reset_discord, aid,
                 ),
@@ -1727,12 +1740,46 @@ def upsert_posts(conn: sqlite3.Connection, posts: list[dict], default_origem: st
 
 def _parse_dt(s: str) -> datetime:
     txt = (s or "").strip()
-    for fmt in ("%d/%m/%Y %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+    if not txt:
+        return datetime.min
+    for fmt in ("%d/%m/%Y %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%d/%m/%Y", "%Y-%m-%d"):
         try:
             return datetime.strptime(txt, fmt)
         except ValueError:
             continue
+    # Formato americano MM/DD/YYYY HH:MM (ex.: WhatsApp "12/18/2026 20:50")
+    m_us = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{4})(?:\s+(\d{1,2}):(\d{2}))?$", txt)
+    if m_us:
+        p1, p2, yr = int(m_us.group(1)), int(m_us.group(2)), int(m_us.group(3))
+        hh = int(m_us.group(4) or 0)
+        mm = int(m_us.group(5) or 0)
+        try:
+            if p1 <= 12 and p2 > 12:
+                return datetime(yr, p1, p2, hh, mm)
+            if p2 <= 12 and p1 > 12:
+                return datetime(yr, p2, p1, hh, mm)
+        except ValueError:
+            pass
     return datetime.min
+
+
+def normalize_post_date_str(data_post: str, ref_dt: datetime | None = None) -> str:
+    """Converte timestamps relativos/ruidosos (FB/WPP) em data absoluta real 'dd/mm/YYYY HH:MM'."""
+    raw = str(data_post or "").strip()
+    if not raw:
+        return ""
+    clean = re.sub(r",\s*(?:h[aá]\s+[^,]+|ver\s+post).*$", "", raw, flags=re.I).strip()
+    # Já está em formato absoluto BR ou US com data/hora
+    dt_abs = _parse_dt(clean)
+    if dt_abs != datetime.min:
+        return dt_abs.strftime("%d/%m/%Y %H:%M") if (":" in clean) else dt_abs.strftime("%d/%m/%Y")
+    # Relativo ("8h", "11h", "3 d", "ontem", "agora") ou absoluto textual ("19 de setembro")
+    base = ref_dt if (ref_dt and ref_dt != datetime.min) else datetime.now()
+    age_h = estimate_fb_post_age_hours(clean, now_dt=base)
+    if age_h is not None:
+        resolved = base - timedelta(hours=max(0.0, float(age_h)))
+        return resolved.strftime("%d/%m/%Y %H:%M")
+    return clean[:30]
 
 
 def _parse_age_min(data_post: str) -> int:
@@ -2017,12 +2064,44 @@ def cleanup_old_fb_search_zombies(conn: sqlite3.Connection, force: bool = False,
     return len(to_archive)
 
 
+def backfill_real_post_dates_and_fixes(conn: sqlite3.Connection, force: bool = False) -> int:
+    """Migração one-shot: normaliza data_post relativos/US para dd/mm/YYYY HH:MM e limpa 'NAT 5 LD' falso."""
+    if not force and get_meta(conn, "backfill_post_dates_v1") == "done":
+        return 0
+    rows = conn.execute(
+        "SELECT id, status, data_post, primeira_vez_visto, ultima_vez_visto, qtd_lds, lds_texto, lds_canonicos, preco_brl "
+        "FROM anuncios WHERE status IN ('ativo', 'vendido', 'expirado')"
+    ).fetchall()
+    changed = 0
+    for r in rows:
+        aid = int(r["id"])
+        raw_dp = str(r["data_post"] or "").strip()
+        if raw_dp:
+            ref_dt = _parse_dt(str(r["primeira_vez_visto"] or r["ultima_vez_visto"] or ""))
+            norm_dp = normalize_post_date_str(raw_dp, ref_dt=ref_dt if ref_dt != datetime.min else None)
+            if norm_dp and norm_dp != raw_dp:
+                conn.execute("UPDATE anuncios SET data_post=? WHERE id=?", (norm_dp, aid))
+                changed += 1
+        # Corrige casos como "NAT 5 LD LAIMA" (1 LD) salvos como 5 LDs
+        if str(r["status"] or "") == "ativo" and to_int(r["qtd_lds"]) == 5:
+            txt = str(r["lds_texto"] or "")
+            canons = _parse_canon_lds(r["lds_canonicos"])
+            p = to_num(r["preco_brl"])
+            if re.search(r"\bnat\s*5\s*ld\b", txt, re.I) and len(canons) <= 1 and (p is None or p <= 180):
+                conn.execute("UPDATE anuncios SET status='ignorado', discord_notificado=1 WHERE id=?", (aid,))
+                changed += 1
+    set_meta(conn, "backfill_post_dates_v1", "done")
+    conn.commit()
+    return changed
+
+
 def cleanup_legacy_bad_rows(conn: sqlite3.Connection, force: bool = False) -> dict:
     """Limpeza one-shot de linhas legadas corrompidas e migração de expiradas para vendidas (sem repost)."""
     migrated_sold = migrate_expired_to_sold(conn, force=force)
     archived_fb_old = cleanup_old_fb_search_zombies(conn, force=force)
+    backfilled_dates = backfill_real_post_dates_and_fixes(conn, force=force)
     if not force and get_meta(conn, "cleanup_legacy_v2") == "done":
-        tot = migrated_sold + archived_fb_old
+        tot = migrated_sold + archived_fb_old + backfilled_dates
         return {
             "skipped": tot == 0,
             "ignored_ineligible": 0,
@@ -2031,6 +2110,7 @@ def cleanup_legacy_bad_rows(conn: sqlite3.Connection, force: bool = False) -> di
             "fixed_latam_suspect": 0,
             "migrated_sold": migrated_sold,
             "archived_fb_old": archived_fb_old,
+            "backfilled_dates": backfilled_dates,
             "total_changed": tot,
         }
 
@@ -2087,7 +2167,7 @@ def cleanup_legacy_bad_rows(conn: sqlite3.Connection, force: bool = False) -> di
 
     set_meta(conn, "cleanup_legacy_v2", "done")
     conn.commit()
-    total_changed = ignored_ineligible + ignored_scrolls + fixed_speed_price + fixed_latam_suspect + migrated_sold + archived_fb_old
+    total_changed = ignored_ineligible + ignored_scrolls + fixed_speed_price + fixed_latam_suspect + migrated_sold + archived_fb_old + backfilled_dates
     return {
         "skipped": False,
         "ignored_ineligible": ignored_ineligible,
@@ -2096,6 +2176,7 @@ def cleanup_legacy_bad_rows(conn: sqlite3.Connection, force: bool = False) -> di
         "fixed_latam_suspect": fixed_latam_suspect,
         "migrated_sold": migrated_sold,
         "archived_fb_old": archived_fb_old,
+        "backfilled_dates": backfilled_dates,
         "total_changed": total_changed,
     }
 
