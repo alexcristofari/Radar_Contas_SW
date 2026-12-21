@@ -137,7 +137,7 @@ REGRAS OBRIGATÓRIAS:
 3. Pareamento estrito por conta: se houver várias contas, PAREIE CADA CONTA com SEU próprio `album_url`, SEUS próprios LDs (`qtd_lds` e `lds`), SEU preço e SUA velocidade. Em layouts `Conta -> URL -> Preço`, o preço logo abaixo da URL pertence ÀQUELA conta (nunca desloque para a próxima conta).
 4. Em preços promocionais ("DE R$ 20.000 POR APENAS R$ 10.000", "De 15.000 por 9.500 + MM"), use SEMPRE o valor promocional final (`10000`, `9500`), nunca o preço antigo riscado. "+ MM" equivale a "+ MID" (`mid_incluso: false`, `moeda: "BRL"`).
 5. IGNORE itens já marcados como vendidos ("Conta 1 vendida", "[0] VENDIDA", "[000000] VENDIDA", "SOLD"), mantendo todas as contas disponíveis.
-6. `qtd_lds`: número inteiro de Nat5 Light & Dark da conta (NÃO conte pergaminhos/scrolls LD, NÃO conte fusões F2P se o texto não contar). Use `null` se realmente não for possível saber.
+6. `qtd_lds`: número inteiro de Nat5 Light & Dark da conta (NÃO conte pergaminhos/scrolls LD, NÃO conte fusões F2P se o texto não contar, e NÃO conte Nat5 elementais como Leo, Seara, Tiana, Vanessa, Oliver, Camilla, nem Nat4 LD como Deborah/Debora, Leah, Trufa/Truffle, Kinki, Molly, Martina, Amarna, Iris, Tablo, Frigate, Robo Dark/Light em `qtd_lds` ou `lds`). Use `null` se realmente não for possível saber.
 7. `lds`: nomes dos LDs encontrados separados por ` + `, ou resumo curto (ex.: `"5 LDs (ver album)"`).
 8. `servidor`: exatamente `"Global"`, `"Europa"`, `"Ásia"` ou `"Não informado"`.
 9. `moeda`: `"BRL"`, `"USD"`, `"EUR"`, `"MXN"`, `"COP"`, `"CLP"`, `"ARS"` ou `"PEN"` (região da fonte={region}, moeda padrão={default_currency}). Se o vendedor não informou preço, use `preco_brl: null` e `preco_orig: null`.

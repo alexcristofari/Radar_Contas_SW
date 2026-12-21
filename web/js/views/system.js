@@ -54,6 +54,36 @@ export function renderSystemView(root, payload, handlers) {
       </div>
     </div>
 
+    <div class="surface-panel" id="sys-discord-panel" style="margin-bottom:16px;padding:14px 16px">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px">
+        <div style="min-width:240px;flex:1">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <strong style="font-size:14px">Discord &bull; Modo Sniper Puro</strong>
+            <span class="tag ${st.discord_configured ? "tag-profit" : "tag-danger"}">${st.discord_configured ? "Webhook ativo" : "Webhook não configurado"}</span>
+          </div>
+          <div class="muted" style="font-size:12px;margin-top:4px">
+            Só notifica com <code>@everyone</code> quando for Sniper real (Global/EU, &le; R$ 1.000, post &le; 24h, lucro líquido real Nubank &ge; R$ 500–600). Contas comuns ficam em silêncio.
+          </div>
+          <div class="muted" style="font-size:11.5px;margin-top:6px">
+            Último envio: <strong style="color:var(--text-primary)">${esc(st.discord_last_sent_ts || "Nenhum ainda")}</strong> &bull;
+            Snipers enviados: <strong style="color:var(--text-primary)">${st.discord_sniper_sent_total ?? 0}</strong>
+            ${st.discord_last_error ? `<div style="color:var(--sem-danger);margin-top:4px">Último erro: ${esc(st.discord_last_error)}</div>` : ""}
+          </div>
+        </div>
+        <div class="toolbar-group">
+          <button class="btn btn-sm" id="btn-discord-cfg-toggle" type="button">${ico("sliders", 13)} Configurar Webhook</button>
+          <button class="btn btn-sm btn-profit" id="btn-discord-test" type="button" ${st.discord_configured ? "" : "disabled"}>${ico("message", 13)} Testar Discord Agora</button>
+        </div>
+      </div>
+      <div id="discord-cfg-box" class="hidden" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end">
+        <div class="field" style="flex:1;min-width:260px">
+          <label>URL do Webhook do Discord (salvo no .env do notebook)</label>
+          <input id="f-discord-webhook" type="password" placeholder="https://discord.com/api/webhooks/..." autocomplete="off">
+        </div>
+        <button class="btn btn-sm btn-primary" id="btn-discord-save" type="button">${ico("check", 13)} Salvar Webhook</button>
+      </div>
+    </div>
+
     <div class="surface-panel">
       <div style="padding:12px 14px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
         <strong>Quarentena Priorizada (${qList.length})</strong>
@@ -114,4 +144,43 @@ export function renderSystemView(root, payload, handlers) {
       btn.disabled = false;
     }
   };
+
+  const btnCfgToggle = document.getElementById("btn-discord-cfg-toggle");
+  const cfgBox = document.getElementById("discord-cfg-box");
+  if (btnCfgToggle && cfgBox) {
+    btnCfgToggle.onclick = () => {
+      cfgBox.classList.toggle("hidden");
+    };
+  }
+  const btnDiscSave = document.getElementById("btn-discord-save");
+  if (btnDiscSave) {
+    btnDiscSave.onclick = async () => {
+      const val = (document.getElementById("f-discord-webhook")?.value || "").trim();
+      if (!val) return showToast("Cole a URL do Webhook do Discord.", true);
+      btnDiscSave.disabled = true;
+      try {
+        await apiJson("/api/config/discord", "POST", { webhook_url: val });
+        showToast("Webhook do Discord salvo no notebook!");
+        await handlers.refresh();
+      } catch (err) {
+        showToast("Erro ao salvar webhook: " + err.message, true);
+        btnDiscSave.disabled = false;
+      }
+    };
+  }
+  const btnDiscTest = document.getElementById("btn-discord-test");
+  if (btnDiscTest) {
+    btnDiscTest.onclick = async () => {
+      btnDiscTest.disabled = true;
+      try {
+        const res = await apiJson("/api/discord/test", "POST", {});
+        showToast(`Teste enviado ao Discord (HTTP ${res.http_status})!`);
+        await handlers.refresh();
+      } catch (err) {
+        showToast("Erro no teste Discord: " + err.message, true);
+        btnDiscTest.disabled = false;
+        await handlers.refresh();
+      }
+    };
+  }
 }

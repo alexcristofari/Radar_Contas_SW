@@ -59,35 +59,54 @@ TIER_COLORS = {
 
 
 def evaluate_sniper_ping(row: dict, g2g: dict | None, alert: dict) -> tuple[bool, str]:
-    """Modo Sniper: só dispara @everyone quando a conta vale parar tudo e comprar na hora."""
+    """Modo Sniper Puro: só dispara @everyone quando vale parar tudo e comprar agora (líquido real Nubank)."""
     if sw_db.is_latam_or_foreign(row):
         return False, ""
     p_now = sw_db.to_num(row.get("preco_brl"))
     if p_now is None or p_now <= 0 or p_now > 1000:
         return False, ""
-    if not alert.get("urgent"):
-        return False, ""
-    if g2g and g2g.get("price_suspect"):
+    if not g2g or g2g.get("price_suspect"):
         return False, ""
 
-    profit_mid = (g2g or {}).get("profit_mid")
-    profit_min = (g2g or {}).get("profit_min")
-    roi_mid = (g2g or {}).get("roi_mid") or 0
-    combo_tier = (g2g or {}).get("combo_tier")
+    srv_norm = sw_db.norm_server(str(row.get("servidor") or ""))
+    if srv_norm == "asia":
+        return False, ""
+    canon_lds = sw_db._parse_canon_lds(row.get("lds_canonicos"))
+    if srv_norm == "" and len(canon_lds) == 0:
+        return False, ""
+
+    # Ignora posts velhos (> 24h) se a data absoluta for parseável
+    dp_raw = str(row.get("data_post") or "").strip()
+    if dp_raw:
+        dp_dt = sw_db._parse_dt(dp_raw)
+        if dp_dt != datetime.min:
+            age_h = (datetime.now() - dp_dt).total_seconds() / 3600.0
+            if age_h > 24.0:
+                return False, ""
+
+    profit_mid = g2g.get("profit_mid")
+    profit_min = g2g.get("profit_min")
+    roi_mid = g2g.get("roi_mid") or 0
+    combo_tier = g2g.get("combo_tier")
     luci = bool(row.get("tem_lucifer"))
+    qtd = sw_db.to_int(row.get("qtd_lds")) or len(canon_lds)
+    qtd_tier_s = sw_db.to_int(row.get("qtd_tier_s")) or 0
 
-    if combo_tier == "mega":
-        if (profit_mid is not None and profit_mid >= 400) or (g2g is None and p_now <= 800):
-            return True, alert.get("mention") or "@everyone 👑🔥 COMBO GOD-TIER SNIPER!"
+    if profit_mid is None or profit_min is None:
         return False, ""
 
-    if luci:
-        if profit_mid is not None and profit_mid >= 450 and roi_mid >= 65:
-            return True, alert.get("mention") or "@everyone 👑🔥 LÚCIFER SNIPER NO RANGE!"
-        return False, ""
+    # Tier 1: Combo God-Tier com Lúcifer
+    if combo_tier == "mega" and profit_mid >= 500 and roi_mid >= 80:
+        return True, alert.get("mention") or "@everyone 👑🔥 COMBO GOD-TIER SNIPER!"
 
-    if profit_mid is not None and profit_mid >= 550 and roi_mid >= 75 and (profit_min is not None and profit_min >= 200):
-        return True, alert.get("mention") or "@everyone 🎯🔥 SNIPER ALTO LUCRO NO RANGE!"
+    # Tier 2: Lúcifer 3+ LDs ou Foco 5–8+ LDs Global/EU
+    if ((luci and qtd >= 3) or qtd >= 5) and profit_mid >= 600 and roi_mid >= 95 and profit_min >= 250:
+        return True, alert.get("mention") or "@everyone 🎯🔥 SNIPER ALTO LUCRO REAL NO RANGE!"
+
+    # Tier 3: 4 LDs Global/EU premium com desconto agressivo
+    if qtd == 4 and p_now <= 350 and qtd_tier_s >= 1 and profit_mid >= 550 and roi_mid >= 140:
+        return True, alert.get("mention") or "@everyone 💎🔥 4LD PREMIUM SNIPER NO RANGE!"
+
     return False, ""
 
 
@@ -279,26 +298,78 @@ def post_webhook(webhook_url: str, payload: dict) -> int:
     raise RuntimeError("Falha inesperada ao enviar ao Discord.")
 
 
-def dispatch_pending(conn, webhook_url: str, limit: int | None = None, dry_run: bool = False) -> dict:
+def dispatch_pending(
+    conn,
+    webhook_url: str,
+    limit: int | None = None,
+    dry_run: bool = False,
+    sniper_only: bool = True,
+) -> dict:
     fx_rates = sw_db.get_fx_rates(conn)
     floor_overrides = sw_db.get_effective_floor_overrides(conn)
     pending = sw_db.get_pending_discord_accounts(conn, limit=limit)
-    payloads = build_payloads(pending, fx_rates=fx_rates, floor_overrides=floor_overrides)
+
+    if sniper_only:
+        sniper_rows: list[dict] = []
+        skipped_ids: list[tuple[int, float | None]] = []
+        for row in pending:
+            alert = sw_db.evaluate_alert(row, is_bargain=bool(row.get("is_bargain")))
+            g2g = sw_db.estimate_resale_margin(row, fx_rates=fx_rates, floor_overrides=floor_overrides)
+            is_sniper, _ = evaluate_sniper_ping(row, g2g, alert)
+            if is_sniper:
+                sniper_rows.append(row)
+            else:
+                skipped_ids.append((int(row["id"]), sw_db.to_num(row.get("preco_brl"))))
+        if not dry_run and skipped_ids:
+            sw_db.mark_discord_sent(conn, skipped_ids)
+        target_rows = sniper_rows
+        skipped_count = len(skipped_ids)
+    else:
+        target_rows = pending
+        skipped_count = 0
+
+    payloads = build_payloads(target_rows, fx_rates=fx_rates, floor_overrides=floor_overrides)
     urgent_count = sum(len(ids) for p, ids in payloads if p["content"])
     silent_count = sum(len(ids) for p, ids in payloads if not p["content"])
 
     if dry_run or not payloads:
-        return {"pending": len(pending), "batches": len(payloads), "urgent": urgent_count, "silent": silent_count, "sent": 0, "payloads": payloads}
+        return {
+            "pending": len(pending),
+            "batches": len(payloads),
+            "urgent": urgent_count,
+            "silent": silent_count,
+            "skipped": skipped_count,
+            "sent": 0,
+            "payloads": payloads,
+        }
 
     sent = 0
-    for idx, (payload, ids) in enumerate(payloads):
-        if idx > 0:
-            time.sleep(1.0)
-        status = post_webhook(webhook_url, payload)
-        if status in (200, 204):
-            sw_db.mark_discord_sent(conn, ids)
-            sent += len(ids)
-    return {"pending": len(pending), "batches": len(payloads), "urgent": urgent_count, "silent": silent_count, "sent": sent, "payloads": payloads}
+    now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        for idx, (payload, ids) in enumerate(payloads):
+            if idx > 0:
+                time.sleep(1.0)
+            status = post_webhook(webhook_url, payload)
+            if status in (200, 204):
+                sw_db.mark_discord_sent(conn, ids)
+                sent += len(ids)
+        if sent > 0:
+            prev_total = sw_db.to_int(sw_db.get_meta(conn, "discord_sniper_sent_total", "0")) or 0
+            sw_db.set_meta(conn, "discord_last_sent_ts", now_s)
+            sw_db.set_meta(conn, "discord_sniper_sent_total", str(prev_total + sent))
+            sw_db.set_meta(conn, "discord_last_error", "")
+    except Exception as exc:
+        sw_db.set_meta(conn, "discord_last_error", f"{now_s}: {str(exc)[:180]}")
+        raise
+    return {
+        "pending": len(pending),
+        "batches": len(payloads),
+        "urgent": urgent_count,
+        "silent": silent_count,
+        "skipped": skipped_count,
+        "sent": sent,
+        "payloads": payloads,
+    }
 
 
 def send_session_alert(conn, webhook_url: str, service: str, detail: str = "", cooldown_hours: int = 12) -> bool:
@@ -365,9 +436,9 @@ def main() -> None:
             "embeds": [{
                 "title": "✅ Radar de Contas SW conectado!",
                 "description": (
-                    "Webhook configurado com sucesso.\n"
-                    "• **@everyone (Modo Sniper):** só alerta quando a conta tem margem alta real (Lucro ≥ R$ 400–550 e ROI ≥ 65–75% até R$ 1.000) com link rápido do WhatsApp.\n"
-                    "• Contas 1-LD, 2-LD comuns e gringas chegam silenciosamente (deixe o canal em **Apenas @menções**)."
+                    "Webhook configurado em **Modo Sniper Puro**.\n"
+                    "• **@everyone somente em Snipers reais:** Global/EU, ≤ R$ 1.000, post ≤ 24h e lucro líquido real no Nubank ≥ R$ 500–600 (já descontando Eldorado 10% + Skrill 5%+$1 + câmbio).\n"
+                    "• Contas comuns, Ásia, anônimas e fora do padrão ficam **100% em silêncio** (não poluem o canal)."
                 ),
                 "color": COLOR_BARGAIN,
             }],

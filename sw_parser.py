@@ -742,8 +742,13 @@ def parse_qtd_lds(chunk: str) -> int | None:
             v = int(m.group(1))
             if idx == 0:
                 before_on_line = chunk[line_start:m.start()]
-                if v == 5 and re.search(r"\bnat\s*$", before_on_line, re.I):
-                    # Evita ler "NAT 5 LD LAIMA" (1 monstro LD 5*) como conta de 5 LDs
+                if v in (3, 4, 5) and re.search(r"\b(?:nat|v[aá]rios\s+nat|muitos\s+nat|alguns\s+nat|com\s+nat)\s*$", before_on_line, re.I):
+                    # Evita ler "NAT 5 LD LAIMA" ou "NAT 4 LD'S" como conta de 4/5 LDs
+                    continue
+                after_on_line = chunk[m.end():line_end]
+                if v in (3, 4, 5) and re.match(r"^\s*[*★☆]", m.group(0)[-2:] + after_on_line):
+                    continue
+                if re.search(rf"\b{v}\s*[*★☆]\s*l&?n?d", full_line, re.I):
                     continue
                 if (m.group(0).lstrip().startswith("+") or re.search(r"\+\s*$", before_on_line)) and LD_LEXICON_RE.search(before_on_line):
                     # Soma parcial explícita: ex. "DESAPEGO GIANA + 2 LDS" -> 1 + 2 = 3; "Velaska + Lucifer + 4 LDs" -> 2 + 4 = 6
@@ -923,19 +928,36 @@ def normalize_records_with_quarantine(
                     flags=re.I,
                 )[0]
                 clean_lds = re.sub(r"^\s*(?:global|europa|[áa]sia)\s*[•|\-–—]*\s*", "", clean_lds.strip(), flags=re.I).strip(" •*-")
-                if len(clean_lds) <= 95 and any(sep in clean_lds for sep in (",", "+", "/")):
-                    m_plus = [
+                vend_norm = sw_db.strip_accents(vendedor or "").lower().strip()
+                if len(clean_lds) <= 120 and any(sep in clean_lds for sep in (",", "+", "/")):
+                    raw_tokens = [
                         x.strip()
                         for x in re.split(r"\s*(?:[+,/]|\be\b)\s*", clean_lds)
                         if x.strip() and "ver album" not in x.lower() and not re.fullmatch(r"(?:mid|mm|rta|siege|gvg|global|europa|asia|\d+)", x.strip(), re.I)
                     ]
-                    if 1 <= len(m_plus) <= 16 and LD_LEXICON_RE.search(clean_lds):
-                        # Só preserva destaque de 1-2 LDs sem contagem explícita em contas high-ticket (>= R$ 5.000)
-                        if not (len(m_plus) <= 2 and preco_brl is not None and preco_brl >= 5000):
-                            qtd_lds = len(m_plus)
-                elif LD_LEXICON_RE.search(ch) and re.search(r"\bl&?n?d\b", low):
+                    valid_ld_tokens: list[str] = []
+                    seen_ld_keys: set[str] = set()
+                    for tok in raw_tokens:
+                        tok_norm = sw_db.strip_accents(tok).lower().strip()
+                        if vend_norm and len(vend_norm) >= 4 and vend_norm in tok_norm:
+                            continue
+                        # Remove menções a nat5 elementais / LD4 antes de validar se sobra LD5 real
+                        tok_stripped = sw_db.NON_LD5_TOKEN_RE.sub(" ", tok_norm).strip()
+                        if not tok_stripped:
+                            continue
+                        m_ld = LD_LEXICON_RE.search(tok_stripped)
+                        if m_ld:
+                            key = re.sub(r"\s+", " ", m_ld.group(0).lower().strip())
+                            if key not in seen_ld_keys:
+                                seen_ld_keys.add(key)
+                                valid_ld_tokens.append(key)
+                    if 1 <= len(valid_ld_tokens) <= 16:
+                        if not (len(valid_ld_tokens) <= 2 and preco_brl is not None and preco_brl >= 5000):
+                            qtd_lds = len(valid_ld_tokens)
+                elif LD_LEXICON_RE.search(clean_lds) and re.search(r"\bl&?n?d\b", low):
                     # Contagem simples por menção explícita de 1 LD (ex: "Ld giana", "ld besouro dark")
-                    matches = set(m.group(0).lower() for m in LD_LEXICON_RE.finditer(clean_lds))
+                    cl_stripped = sw_db.NON_LD5_TOKEN_RE.sub(" ", sw_db.strip_accents(clean_lds).lower())
+                    matches = {re.sub(r"\s+", " ", m.group(0).lower().strip()) for m in LD_LEXICON_RE.finditer(cl_stripped)}
                     if len(matches) == 1:
                         qtd_lds = 1
 

@@ -17,8 +17,8 @@ DEFAULT_DB = BASE_DIR / "dados" / "sw_mercado.db"
 DEFAULT_HTML = BASE_DIR / "radar_sw.html"
 
 PA_PREMIUM_FACTOR = 1.09
-ELDORADO_NET_FACTOR = round((1.0 - sw_db.PLATFORM_FEES["Eldorado"] / 100.0) * sw_db.WITHDRAW_SPREAD_FACTOR, 4)  # 0.873
-SKRILL_TO_NUBANK_FACTOR = 0.91
+ELDORADO_NET_FACTOR = round((1.0 - sw_db.PLATFORM_FEES["Eldorado"] / 100.0) * sw_db.WITHDRAW_SPREAD_FACTOR, 4)  # legado
+SKRILL_TO_NUBANK_FACTOR = 0.91  # legado
 
 
 def _round_9(val: float, minimum: int = 29) -> int:
@@ -323,11 +323,11 @@ def price_inventory_item(
     ceil_pa = _round_9(ceil_eld * PA_PREMIUM_FACTOR, minimum=ceil_eld + 10)
 
     custo_total = float(item.get("custo_total_brl") or (float(item.get("custo_compra_brl") or 0) + float(item.get("custo_mid_brl") or 0)))
-    fast_net_brl = round(fast_eld * ELDORADO_NET_FACTOR * usd_brl)
-    fair_net_brl = round(fair_eld * ELDORADO_NET_FACTOR * usd_brl)
+    fast_net_brl = sw_db.calc_real_net_brl(fast_eld, usd_brl, fee_pct=sw_db.PLATFORM_FEES["Eldorado"])
+    fair_net_brl = sw_db.calc_real_net_brl(fair_eld, usd_brl, fee_pct=sw_db.PLATFORM_FEES["Eldorado"])
     fast_profit_brl = round(fast_net_brl - custo_total)
     fair_profit_brl = round(fair_net_brl - custo_total)
-    post_skrill_fair_brl = round(fair_net_brl * SKRILL_TO_NUBANK_FACTOR - custo_total)
+    post_skrill_fair_brl = fair_profit_brl
 
     listed_eld = sw_db.to_num(item.get("preco_eldorado_usd"))
     listed_pa = sw_db.to_num(item.get("preco_pa_usd"))

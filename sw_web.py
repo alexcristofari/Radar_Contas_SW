@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 
 import sw_ai_parser
 import sw_db
+import sw_discord
 import sw_html
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -75,6 +76,11 @@ def _read_status() -> dict:
         "gemini_configured": False,
         "gemini_model": sw_ai_parser.DEFAULT_MODEL,
         "ai_parser_stats": None,
+        "discord_configured": False,
+        "discord_sniper_only": True,
+        "discord_last_sent_ts": None,
+        "discord_last_error": None,
+        "discord_sniper_sent_total": 0,
         "meu_estoque_ativas": 0,
         "meu_estoque_vendidas": 0,
     }
@@ -108,6 +114,9 @@ def _read_status() -> dict:
                     info["market_floors_last_error"] = rows.get("market_floors_last_error")
                     info["pa_floors_last_run"] = rows.get("pa_floors_last_run")
                     info["ld_meta_last_run"] = rows.get("ld_meta_last_run")
+                    info["discord_last_sent_ts"] = rows.get("discord_last_sent_ts")
+                    info["discord_last_error"] = rows.get("discord_last_error")
+                    info["discord_sniper_sent_total"] = sw_db.to_int(rows.get("discord_sniper_sent_total")) or 0
                     raw_fb_t = rows.get("fb_last_timings")
                     if raw_fb_t:
                         try:
@@ -143,6 +152,8 @@ def _read_status() -> dict:
                     info["gemini_configured"] = bool(val)
                 elif kn == "GEMINI_MODEL" and val:
                     info["gemini_model"] = val
+                elif kn == "DISCORD_WEBHOOK_URL":
+                    info["discord_configured"] = bool(val)
         except OSError:
             pass
     return info
@@ -254,6 +265,8 @@ class RadarWebHandler(BaseHTTPRequestHandler):
             "/api/reopen",
             "/api/deploy",
             "/api/config/gemini",
+            "/api/config/discord",
+            "/api/discord/test",
             "/api/wpp-sweep-24h",
             "/api/market-floors/refresh",
             "/api/market-floors/manual",
@@ -299,6 +312,70 @@ class RadarWebHandler(BaseHTTPRequestHandler):
                 return
             _upsert_env_vars(BASE_DIR / ".env", {"GEMINI_API_KEY": api_key, "GEMINI_MODEL": model})
             self._send_json(HTTPStatus.OK, {"ok": True, "gemini_configured": True, "gemini_model": model})
+            return
+
+        if path == "/api/config/discord":
+            client_ip = (self.client_address[0] if self.client_address else "")
+            if not _is_lan_client(client_ip):
+                self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "lan_only"})
+                return
+            webhook_url = str(body.get("webhook_url") or "").strip()
+            valid_prefix = webhook_url.startswith("https://discord.com/api/webhooks/") or webhook_url.startswith("https://discordapp.com/api/webhooks/")
+            if not valid_prefix or len(webhook_url) > 300 or "\r" in webhook_url or "\n" in webhook_url:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_webhook_url"})
+                return
+            _upsert_env_vars(BASE_DIR / ".env", {"DISCORD_WEBHOOK_URL": webhook_url})
+            if DB_PATH.exists():
+                conn = sw_db.get_connection(DB_PATH)
+                try:
+                    sw_db.set_meta(conn, "discord_last_error", "")
+                finally:
+                    conn.close()
+            self._send_json(HTTPStatus.OK, {"ok": True, "discord_configured": True})
+            return
+
+        if path == "/api/discord/test":
+            client_ip = (self.client_address[0] if self.client_address else "")
+            if not _is_lan_client(client_ip):
+                self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "lan_only"})
+                return
+            webhook_url = sw_discord.load_webhook_url(BASE_DIR / ".env")
+            if not webhook_url:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "webhook_missing"})
+                return
+            now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            try:
+                status = sw_discord.post_webhook(webhook_url, {
+                    "content": "",
+                    "allowed_mentions": {"parse": []},
+                    "embeds": [{
+                        "title": "Radar SW — Teste do Modo Sniper Puro",
+                        "description": (
+                            "Conexão ativa entre o notebook e o Discord.\n"
+                            "• A partir de agora você só recebe **@everyone em Snipers reais**: Global/EU, até R$ 1.000, post <= 24h e lucro líquido real no Nubank >= R$ 500–600.\n"
+                            "• Contas comuns, Ásia e anônimas ficam em silêncio."
+                        ),
+                        "color": sw_discord.COLOR_BARGAIN,
+                        "footer": {"text": f"Teste enviado via painel • {now_s}"},
+                    }],
+                })
+                if DB_PATH.exists():
+                    conn = sw_db.get_connection(DB_PATH)
+                    try:
+                        sw_db.set_meta(conn, "discord_last_sent_ts", now_s)
+                        sw_db.set_meta(conn, "discord_last_error", "")
+                    finally:
+                        conn.close()
+                self._send_json(HTTPStatus.OK, {"ok": True, "http_status": status, "sent_at": now_s})
+            except Exception as exc:
+                err_txt = str(exc)[:180]
+                if DB_PATH.exists():
+                    conn = sw_db.get_connection(DB_PATH)
+                    try:
+                        sw_db.set_meta(conn, "discord_last_error", f"{now_s}: {err_txt}")
+                    finally:
+                        conn.close()
+                self._send_json(HTTPStatus.BAD_GATEWAY, {"ok": False, "error": err_txt})
             return
 
         if path == "/api/wpp-sweep-24h":
@@ -584,6 +661,7 @@ class RadarWebHandler(BaseHTTPRequestHandler):
                 return
             conn = sw_db.get_connection(DB_PATH)
             try:
+                sw_db.repair_ld_counts_and_prices_v1(conn)
                 payload = sw_html.build_dashboard_payload(conn)
                 payload["server_status"] = _read_status()
                 payload["ok"] = True

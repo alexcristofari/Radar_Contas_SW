@@ -10,6 +10,13 @@ function stripEmojis(txt) {
     .trim();
 }
 
+function calcRealNubankBrl(grossUsd, fxUsd, feePct = 10) {
+  if (!grossUsd || grossUsd <= 0 || !fxUsd || fxUsd <= 0) return 0;
+  const afterPlat = Number(grossUsd) * (1 - feePct / 100);
+  const afterSkrill = Math.max(0, afterPlat * 0.95 - 1.0);
+  return Math.round(afterSkrill * Number(fxUsd) * 0.920);
+}
+
 function renderCalibrationSection(s, fxUsd) {
   const cal = s.calibracao_por_ld || [];
   const fxStr = Number(fxUsd || 5.6).toFixed(2).replace(".", ",");
@@ -27,7 +34,7 @@ function renderCalibrationSection(s, fxUsd) {
     <section class="inv-section" id="inv-calibration-section">
       <div class="inv-sec-head">
         <h2 class="inv-sec-title">Base de Preços Calibrada (Global)</h2>
-        <span class="muted" style="font-size:12px">Câmbio ref. US$ 1 = R$ ${fxStr} &bull; Líquido estimado após 10% Eldorado + 3% saque</span>
+        <span class="muted" style="font-size:12px">Câmbio ref. US$ 1 = R$ ${fxStr} &bull; Líquido real est. no Nubank (Eldorado 10% + Skrill 5%+$1 + câmbio/saque)</span>
       </div>
       <div class="cal-grid">
         ${cal.map(c => {
@@ -35,8 +42,8 @@ function renderCalibrationSection(s, fxUsd) {
           const isFocus = q >= 5 && q <= 8;
           const loUsd = Math.round(Number(c.floor_usd || 0));
           const hiUsd = Math.round(Number(c.ceil_usd || 0));
-          const loBrl = Math.round(loUsd * 0.90 * 0.97 * Number(fxUsd || 5.6));
-          const hiBrl = Math.round(hiUsd * 0.90 * 0.97 * Number(fxUsd || 5.6));
+          const loBrl = calcRealNubankBrl(loUsd, fxUsd, 10);
+          const hiBrl = calcRealNubankBrl(hiUsd, fxUsd, 10);
           const srcTxt = stripEmojis(c.fonte || "Eldorado").replace(" ao vivo", "");
           return `
             <div class="cal-card ${isFocus ? "focus" : ""}">
@@ -45,7 +52,7 @@ function renderCalibrationSection(s, fxUsd) {
                 <span class="cal-src">${esc(srcTxt)}</span>
               </div>
               <div class="cal-usd">US$ ${loUsd} – ${hiUsd}</div>
-              <div class="cal-brl">Líq. ${fmtBRL(loBrl)} – ${fmtBRL(hiBrl)}</div>
+              <div class="cal-brl">Nubank ${fmtBRL(loBrl)} – ${fmtBRL(hiBrl)}</div>
             </div>
           `;
         }).join("")}
@@ -138,13 +145,11 @@ function renderSellAllSimulator(s) {
           const isBest = Number(c.profit_brl ?? -1e9) === bestProfit && bestProfit > 0;
           const sign = (c.profit_brl || 0) >= 0 ? "+" : "";
           const cls = (c.profit_brl || 0) >= 0 ? "roi-pos" : "roi-warn";
-          const postSkrill = c.platform === "Eldorado" ? Math.round((c.net_brl || 0) * 0.91 - costEst) : null;
           return `
             <div class="sim-cell ${isBest ? "best" : ""}" style="padding:12px 14px">
               <div class="muted" style="font-size:11.5px;font-weight:600">${esc(c.platform)} (${c.fee_pct}%)</div>
               <div class="roi-main num ${cls}" style="font-size:16px;margin-top:4px">${sign}${fmtBRL(c.profit_brl)} (${c.roi_pct ?? 0}%)</div>
-              <div class="price-sub num" style="margin-top:4px">Líq. ${fmtBRL(c.net_brl)} &bull; Bruto ${fmtUSD(c.gross_usd)}</div>
-              ${postSkrill !== null ? `<div class="price-sub num">Pós-Skrill (-9%): ${postSkrill >= 0 ? "+" : ""}${fmtBRL(postSkrill)}</div>` : ""}
+              <div class="price-sub num" style="margin-top:4px">Nubank líq. ${fmtBRL(c.net_brl)} &bull; Bruto ${fmtUSD(c.gross_usd)}</div>
             </div>
           `;
         }).join("")}
@@ -175,6 +180,13 @@ function renderActiveAccountCard(it, ev, isCompsExpanded) {
     ? `${it.est_eld_profit_brl >= 0 ? "+" : ""}${fmtBRL(it.est_eld_profit_brl)}`
     : "Sem preço Eldorado";
 
+  const showTurnHint = (it.dias_giro != null && it.dias_giro >= 12)
+    && (it.preco_pa_usd != null && it.preco_pa_usd > 0)
+    && (it.preco_eldorado_usd == null || it.preco_eldorado_usd >= it.preco_pa_usd * 0.96);
+  const sugEld = showTurnHint
+    ? Math.max(29, Math.round((it.preco_pa_usd * 0.82 / 0.90) / 10) * 10 - 1)
+    : null;
+
   return `
     <article class="inv-card-item">
       <div class="inv-card-head">
@@ -188,6 +200,7 @@ function renderActiveAccountCard(it, ev, isCompsExpanded) {
           </div>
           <div class="inv-card-title">${esc(stripEmojis(it.lds_texto || it.titulo))}</div>
           ${it.notas ? `<div class="inv-card-notes">${esc(stripEmojis(it.notas))}</div>` : ""}
+          ${showTurnHint ? `<div class="muted" style="font-size:12px;margin-top:6px;color:var(--sem-gold)">Dica de giro (${it.dias_giro}d): baixar Eldorado p/ US$ ${sugEld} mantém o mesmo líquido da PA (${fmtUSD(it.preco_pa_usd)}).</div>` : ""}
         </div>
         <div class="row-actions">
           <button class="btn btn-sm" data-adgen="${it.id}" type="button" title="Gerar título, HTML PA e texto Eldorado">${ico("sparkles", 13)} Anúncio</button>
@@ -209,9 +222,9 @@ function renderActiveAccountCard(it, ev, isCompsExpanded) {
           <div class="inv-metric-sub">Eldorado ${esc(eldStr)}${it.preco_g2g_usd != null ? ` &bull; G2G ${esc(g2gStr)}` : ""}</div>
         </div>
         <div>
-          <div class="inv-metric-lbl">Lucro Est. (Eldorado)</div>
+          <div class="inv-metric-lbl">Lucro Real Est. (Eldorado → Nubank)</div>
           <div class="inv-metric-val" style="color:var(--sem-profit)">${esc(estProfit)}</div>
-          <div class="inv-metric-sub">${it.est_eld_net_brl != null ? `Líq. est. ${fmtBRL(it.est_eld_net_brl)}` : "Preencha valor Eldorado"}</div>
+          <div class="inv-metric-sub">${it.est_eld_net_brl != null ? `Nubank est. ${fmtBRL(it.est_eld_net_brl)}` : "Preencha valor Eldorado"}</div>
         </div>
         <div>
           <div class="inv-metric-lbl">Acesso &amp; Galeria</div>
@@ -261,7 +274,7 @@ function renderInvEvalBox(it, ev, isExpanded) {
         <div class="inv-tier-cell featured">
           <div class="inv-metric-lbl" style="color:var(--sem-profit)">Valor Real de Mercado</div>
           <div class="inv-metric-val" style="color:var(--sem-profit)">Eldorado ${fmtUSD(ev.fair_eld_usd)} &bull; PA ${fmtUSD(ev.fair_pa_usd)}</div>
-          <div class="inv-metric-sub">Lucro est.: ${mProf >= 0 ? "+" : ""}${fmtBRL(mProf)} (pós-Skrill ${sProf >= 0 ? "+" : ""}${fmtBRL(sProf)})</div>
+          <div class="inv-metric-sub">Lucro Nubank est.: ${mProf >= 0 ? "+" : ""}${fmtBRL(mProf)}</div>
         </div>
         <div class="inv-tier-cell">
           <div class="inv-metric-lbl">Teto (Venda Sem Pressa)</div>

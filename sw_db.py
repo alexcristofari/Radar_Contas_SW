@@ -34,7 +34,7 @@ DEFAULT_TIERS: list[tuple[str, str, str]] = [
     ("Tian Lang", "S", "tian lang,tianlang"),
     ("Yeonhong", "S", "yeonhong,yehong"),
     ("Zerath", "S", "zerath"),
-    ("Maximillian", "S", "maximillian,maximilian,maxi,maxxi"),
+    ("Maximillian", "S", "maximillian,maximilian,maxmillian,maxi,maxxi"),
     ("Kovarci", "S", "kovarci"),
     ("Velaska", "S", "velaska,valeska"),
     ("Veronica", "S", "veronica,verônica"),
@@ -46,10 +46,10 @@ DEFAULT_TIERS: list[tuple[str, str, str]] = [
     ("Talisman", "S", "talisman,talisma,talismã"),
     ("Narsha", "S", "narsha,nasha"),
     ("Nicki", "S", "nicki,nicky"),
-    ("Wedjat", "S", "wedjat"),
-    ("Julianne", "S", "julianne"),
+    ("Wedjat", "S", "wedjat,wedjet"),
+    ("Julianne", "S", "julianne,juliane,juliene"),
     ("Han", "S", "han"),
-    ("Zeratu", "S", "zeratu"),
+    ("Zeratu", "S", "zeratu,zaratu"),
     ("Shun", "S", "shun"),
     ("Sylvia", "S", "sylvia,silvia"),
     ("Kiki", "S", "kiki"),
@@ -85,7 +85,7 @@ DEFAULT_TIERS: list[tuple[str, str, str]] = [
     ("Geldnir", "A", "geldnir"),
     ("Hanwul", "A", "hanwul"),
     ("Nigong", "A", "nigong"),
-    ("Manannan", "A", "manannan"),
+    ("Manannan", "A", "manannan,mannanan"),
     ("Thebae", "A", "thebae"),
     ("Shazam", "A", "shazam"),
     ("Jessica", "A", "jessica,jéssica"),
@@ -101,6 +101,27 @@ LUCIFER_FALLBACK_RE = re.compile(r"\b(?:lucifer|luci|light\s*demon|demon\s*light
 NOISE_TOKEN_RE = re.compile(
     r"^(?:\d+\s*lds?|sem\s+nat\s*5?\s*ld|nao\s+especificados?.*|ver\s+fotos?|"
     r"\d+\s+starters?.*|disponiveis.*|quad\s+ld|x\d+|collab|sw)$"
+)
+
+# Nat5 elementais e Nat4 LD famosos frequentemente listados junto de LD5 (NUNCA entram na contagem LD5)
+NON_LD5_MONSTERS: set[str] = {
+    "leo", "seara", "tiana", "deborah", "debora", "leah", "trufa", "truffle",
+    "kinki", "molly", "martina", "amarna", "iris", "tablo", "frigate", "liu mei",
+    "dova", "icares", "halphas", "betta", "mihael", "sige", "tosi", "grego",
+    "fei", "illiana", "mimirr", "monte", "chamie", "robo dark", "dark robo",
+    "robo light", "light robo", "feng yan", "savannah", "oliver", "haegang",
+    "moore", "chandra", "sagar", "camilla", "byungchul", "vanessa", "psamathe",
+    "zaiross", "teshar", "verad", "rica", "rika", "bellenus", "cheongpung",
+    "miles", "racuni", "verdehile", "lushen", "galleon", "bastet", "woosa",
+    "velajuel", "pungbaek", "bolverk", "amelia", "jamire", "taranys", "nana",
+    "riley", "shizuka", "dominic", "masha", "karnal", "juno", "praha", "laika",
+    "chow", "perna", "sekhmet", "ethna", "beth", "raki", "daphnis", "ganymede",
+    "okeanos", "poseidon", "triton", "veromos", "jeanne", "eigar", "fran",
+    "loren", "kro", "elsharion", "gapsoo",
+}
+NON_LD5_TOKEN_RE = re.compile(
+    r"(?<![a-z0-9])(?:" + "|".join(sorted((re.escape(m) for m in NON_LD5_MONSTERS), key=len, reverse=True)) + r")(?![a-z0-9])",
+    re.I,
 )
 
 
@@ -351,24 +372,23 @@ def load_tier_dictionary(conn: sqlite3.Connection) -> tuple[dict[str, str], list
     return tier_map, patterns
 
 
+_PONTOS_NOISE_RE = re.compile(
+    r"(?:\d[\d.,]*\s*(?:mil|k)?\s*pontos\b|\bmil\s+pontos\b|\bpontos\s+(?:de\s+)?(?:rta|siege|arena|gvg|mundial|guild|rank)\b)",
+    re.I,
+)
+
+
 def extract_canonical_lds(lds_texto: str, patterns: list[tuple[re.Pattern, str]]) -> list[str]:
     norm_text = strip_accents(lds_texto).lower()
-    if any(p in norm_text for p in ("4 starters", "disponiveis", "nao especificados", "sem nat 5 ld", "8 lds (4 dark")):
-        # Lista multi-conta ou anônima: extrai apenas nomes explícitos sem fragmentar ruído
-        pass
     found: set[str] = set()
-    masked = norm_text
+    # Mascara "4 mil pontos rta" / "pontos siege" para não confundir com o monstro Pontos
+    masked = _PONTOS_NOISE_RE.sub(" ", norm_text)
+    # Mascara nomes de nao-LD5 compostos (ex: "robo dark", "dark robo") antes do matching
+    masked = NON_LD5_TOKEN_RE.sub(" ", masked)
     for pat, canon in patterns:
         if pat.search(masked):
             found.add(canon)
             masked = pat.sub(" ", masked)
-
-    if not found and not re.search(r"nao\s+especificad|sem\s+nat|starters?|disponiveis|ver\s+(?:album|fotos)|8\s+lds\s*\(4\s+dark", norm_text):
-        for chunk in re.split(r"[,+/\n;]|(?:\s+-\s+)", lds_texto or ""):
-            c_norm = strip_accents(chunk).strip().lower()
-            if not c_norm or len(c_norm) < 3 or NOISE_TOKEN_RE.match(c_norm):
-                continue
-            found.add(chunk.strip().title())
     return sorted(found)
 
 
@@ -666,7 +686,19 @@ G2G_FLOOR_USD = {
     8: (350, 500),  # base 8 LDs (9+ soma incremento progressivo)
 }
 G2G_LUCIFER_DUO_USD = (55, 110)
-STAGE_USD_WEIGHT = {"starter": 0.10, "mid": 0.40, "endgame": 0.72}
+STAGE_USD_WEIGHT = {"starter": 0.10, "mid": 0.35, "endgame": 0.68}
+ELDORADO_SKRILL_FEE_PCT = 5.0
+ELDORADO_SKRILL_FLAT_USD = 1.0
+SKRILL_NUBANK_FX_RETENTION = 0.920
+
+
+def calc_real_net_brl(gross_usd: float, usd_brl: float, fee_pct: float = 10.0) -> int:
+    """Líquido real estimado no Nubank (calibrado na venda real US$ 399 -> R$ 1.773,82)."""
+    if not gross_usd or gross_usd <= 0 or not usd_brl or usd_brl <= 0:
+        return 0
+    after_plat = float(gross_usd) * (1.0 - float(fee_pct) / 100.0)
+    after_skrill = max(0.0, after_plat * (1.0 - ELDORADO_SKRILL_FEE_PCT / 100.0) - ELDORADO_SKRILL_FLAT_USD)
+    return round(after_skrill * float(usd_brl) * SKRILL_NUBANK_FX_RETENTION)
 SERVER_RESALE_FACTOR = {
     "global": 1.00,
     "europa": 0.85,
@@ -738,18 +770,20 @@ def is_latam_or_foreign(row: dict) -> bool:
     return ("latam" in orig) or ("[latam" in obs) or (moeda not in ("", "BRL"))
 
 
-def is_price_suspect(qtd_lds: int | None, price_brl: float | None) -> bool:
-    """Detecta preços irrealmente baixos (ex.: velocidade de runa lida como R$)."""
+def is_price_suspect(qtd_lds: int | None, price_brl: float | None, text: str = "") -> bool:
+    """Detecta preços irrealmente baixos (ex.: velocidade de runa lida como R$ ou lixo de parser)."""
     if qtd_lds is None or price_brl is None or price_brl <= 0 or qtd_lds < 4:
         return False
-    per_ld = price_brl / qtd_lds
+    has_desapego = "desapego" in strip_accents(str(text or "")).lower()
     if qtd_lds == 4:
-        return per_ld < 15
+        return price_brl < (80 if has_desapego else 100)
     if qtd_lds == 5:
-        return per_ld < 20
-    if qtd_lds <= 7:
-        return per_ld < 45
-    return per_ld < 70
+        return price_brl < (140 if has_desapego else 180)
+    if qtd_lds == 6:
+        return price_brl < 300
+    if qtd_lds == 7:
+        return price_brl < 420
+    return price_brl < (75 * qtd_lds)
 
 
 def mark_account_sold(
@@ -964,6 +998,25 @@ def estimate_resale_margin(
     estagio_key = estagio_raw.lower() if estagio_raw.lower() in STAGE_USD_WEIGHT else "mid"
     estagio_lbl = "Starter" if estagio_key == "starter" else "Endgame" if estagio_key == "endgame" else "Mid"
 
+    canon_lds_list = _parse_canon_lds(row.get("lds_canonicos"))
+    tier_max = str(row.get("tier_max") or "").strip().upper()
+    q_s = to_int(row.get("qtd_tier_s")) or 0
+    sw = to_int(row.get("swift_max"))
+    lds_txt_low = strip_accents(str(row.get("lds_texto") or "")).lower()
+    is_anon = (not canon_lds_list and not luci) or ("ver album" in lds_txt_low and not canon_lds_list and not luci)
+
+    # Fator de qualidade real para evitar inflar contas anônimas ou só Tier B/C
+    stage_w = STAGE_USD_WEIGHT[estagio_key]
+    if is_anon:
+        quality_mult = 0.82
+        if sw is None or sw < 215:
+            stage_w = min(stage_w, 0.20)
+    elif q_s == 0 and tier_max not in ("S+", "S", "A") and not luci and (sw is None or sw < 215):
+        quality_mult = 0.86
+        stage_w = min(stage_w, 0.25)
+    else:
+        quality_mult = 1.00
+
     bonus = 1.0
     bonus_tags = []
     if combo_boosted and combo_partners:
@@ -973,25 +1026,25 @@ def estimate_resale_margin(
     elif luci:
         bonus += 0.10 if qtd == 2 else 0.20
         bonus_tags.append("Lúcifer")
-    q_s = to_int(row.get("qtd_tier_s")) or 0
     if q_s >= 1:
         bonus += min(0.16, 0.08 * q_s)
         bonus_tags.append(f"{q_s}×Tier S")
-    sw = to_int(row.get("swift_max"))
     if sw is not None and sw >= 225:
         bonus += 0.10
         bonus_tags.append(f"Swift {sw}")
     elif sw is not None and sw >= 215:
         bonus += 0.05
         bonus_tags.append(f"Swift {sw}")
-    bonus = min(bonus, 1.40)
+    bonus = min(bonus, 1.35)
 
-    floor_usd = round(pair[0] * srv_factor * bonus)
-    ceil_usd = round(pair[1] * srv_factor * bonus)
-    realistic_usd = round(floor_usd + (ceil_usd - floor_usd) * STAGE_USD_WEIGHT[estagio_key])
-    net_min = round(floor_usd * G2G_NET_FACTOR * usd_brl)
-    net_mid = round(realistic_usd * G2G_NET_FACTOR * usd_brl)
-    net_max = round(ceil_usd * G2G_NET_FACTOR * usd_brl)
+    floor_usd = round(pair[0] * srv_factor * quality_mult * bonus)
+    ceil_usd = round(pair[1] * srv_factor * quality_mult * bonus)
+    if ceil_usd < floor_usd + 15:
+        ceil_usd = floor_usd + 15
+    realistic_usd = round(floor_usd + (ceil_usd - floor_usd) * stage_w)
+    net_min = calc_real_net_brl(floor_usd, usd_brl, fee_pct=PLATFORM_FEES["Eldorado"])
+    net_mid = calc_real_net_brl(realistic_usd, usd_brl, fee_pct=PLATFORM_FEES["Eldorado"])
+    net_max = calc_real_net_brl(ceil_usd, usd_brl, fee_pct=PLATFORM_FEES["Eldorado"])
     p_now = to_num(row.get("preco_brl"))
     fmt_r = lambda v: f"R$ {int(round(v)):,}".replace(",", ".")
     adj_note = f"{srv_lbl}" + (f" + {', '.join(bonus_tags)}" if bonus_tags else "")
@@ -1004,7 +1057,7 @@ def estimate_resale_margin(
         profit_max = round(net_max - cost_total)
         roi_min = round((profit_min / cost_total) * 100)
         roi_mid = round((profit_mid / cost_total) * 100)
-        price_suspect = is_price_suspect(qtd, p_now)
+        price_suspect = is_price_suspect(qtd, p_now, str(row.get("lds_texto") or "") + " " + str(row.get("obs_preco") or ""))
 
         if price_suspect:
             score = "⚠️ Conferir preço"
@@ -1187,7 +1240,7 @@ def evaluate_alert(row: dict, is_bargain: bool = False) -> dict:
         return {"urgent": False, "mention": "", "tier": "normal", "rank": 6}
 
     # Preços irreais (ex.: velocidade lida como preço) ficam silenciosos
-    if is_price_suspect(eff_lds, p_now):
+    if is_price_suspect(eff_lds, p_now, str(row.get("lds_texto") or "") + " " + str(row.get("obs_preco") or "")):
         return {"urgent": False, "mention": "", "tier": "suspect", "rank": 7}
 
     # Sem preço definido ou acima do orçamento rígido (R$ 1.000): cataloga silenciosamente
@@ -1354,7 +1407,7 @@ def compute_market_detailed(conn: sqlite3.Connection) -> dict:
 
         if price is None or price <= 0:
             continue
-        if is_price_suspect(q, price):
+        if is_price_suspect(q, price, str(d.get("lds_texto") or "") + " " + str(d.get("obs_preco") or "")):
             continue
 
         bkey = _bucket_keys(d.get("servidor") or "", q, to_int(d.get("swift_max")))
@@ -1424,8 +1477,9 @@ def compute_market_detailed(conn: sqlite3.Connection) -> dict:
         floor_src = floor_sources.get(ld_sort, "Tabela base")
         if srv_key == "Europa" and ld_sort in eu_floors and ld_sort not in get_calibrated_floor_overrides(conn):
             erow = eu_floors[ld_sort]
-            elo = round(erow.get("p25_usd") or erow.get("p10_usd") or erow.get("min_real_usd") or 0)
-            ehi = round(max(elo + 40, erow.get("p50_usd") or erow.get("p75_usd") or round(elo * 1.35)))
+            elo = round(erow.get("p10_usd") or (float(erow.get("p25_usd")) * 0.88 if erow.get("p25_usd") else 0) or erow.get("min_real_usd") or 0)
+            raw_ehi = (float(erow.get("p50_usd")) * 0.90) if erow.get("p50_usd") else ((float(erow.get("p75_usd")) * 0.82) if erow.get("p75_usd") else round(elo * 1.32))
+            ehi = round(max(elo + 35, raw_ehi))
             if elo > 0:
                 g2g_lo, g2g_hi = elo, ehi
                 floor_src = "Eldorado Europa"
@@ -1448,7 +1502,7 @@ def compute_market_detailed(conn: sqlite3.Connection) -> dict:
             "max": round(svals[-1]) if svals else None,
             "r_por_ld_p50": r_por_ld_p50,
             "g2g_usd": f"US$ {g2g_lo}–{g2g_hi}" if g2g_lo is not None else "—",
-            "g2g_net_brl": round(g2g_lo * G2G_NET_FACTOR * usd_brl) if g2g_lo else None,
+            "g2g_net_brl": calc_real_net_brl(g2g_lo, usd_brl, fee_pct=PLATFORM_FEES["Eldorado"]) if g2g_lo else None,
             "floor_source": floor_src,
             "vendidas_n": len(s_vals_sold),
             "vendidas_p50": round(statistics.median(s_vals_sold)) if s_vals_sold else None,
@@ -1604,7 +1658,10 @@ def upsert_posts(conn: sqlite3.Connection, posts: list[dict], default_origem: st
                 )
             elif preco_brl is not None and old_p is not None and preco_brl != old_p:
                 eff_ex = to_int(existing["qtd_lds"]) or len(_parse_canon_lds(existing["lds_canonicos"]))
-                if is_price_suspect(eff_ex, preco_brl) and not is_price_suspect(eff_ex, old_p):
+                disc_hay = strip_accents(f"{obs_preco} {lds_texto}").lower()
+                has_explicit_disc = any(k in disc_hay for k in ("desapego", "baixou", "promo", "urgente", "por apenas", "liquidacao", "queima"))
+                cross_drop_suspect = (old_p >= 1000 and preco_brl < old_p * 0.45 and not has_explicit_disc)
+                if (is_price_suspect(eff_ex, preco_brl, f"{lds_texto} {obs_preco}") and not is_price_suspect(eff_ex, old_p, str(existing["lds_texto"] or ""))) or cross_drop_suspect:
                     final_p = old_p
                 else:
                     final_p = preco_brl
@@ -2218,7 +2275,7 @@ def _enrich_inventory_row(row: dict, usd_brl: float) -> dict:
     ):
         p_usd = to_num(row.get(field))
         if p_usd is not None and p_usd > 0:
-            net_brl = round(float(p_usd) * (1.0 - fee_pct / 100.0) * WITHDRAW_SPREAD_FACTOR * usd_brl)
+            net_brl = calc_real_net_brl(float(p_usd), usd_brl, fee_pct=fee_pct)
             profit_brl = round(net_brl - custo_total)
             roi_pct = round((profit_brl / custo_total) * 100) if custo_total > 0 else None
         else:
@@ -2298,7 +2355,7 @@ def upsert_inventory_item(
     liq = to_num(item.get("liquido_brl")) if "liquido_brl" in item else (existing or {}).get("liquido_brl")
     if status == "vendida" and liq is None and p_venda is not None and p_venda > 0:
         fee = float(taxa_pct if taxa_pct is not None else PLATFORM_FEES.get(plat, 10.0))
-        liq = round(float(p_venda) * (1.0 - fee / 100.0) * WITHDRAW_SPREAD_FACTOR * usd_brl, 2)
+        liq = float(calc_real_net_brl(float(p_venda), usd_brl, fee_pct=fee))
     data_venda = str(item.get("data_venda") if "data_venda" in item else (existing or {}).get("data_venda") or "").strip()[:20]
     notas = str(item.get("notas") if "notas" in item else (existing or {}).get("notas") or "").strip()[:500]
 
@@ -2513,7 +2570,11 @@ def _select_effective_intl_floors(
 
         if not chosen:
             continue
-        base_floor = to_num(chosen.get("p25_usd")) or to_num(chosen.get("p10_usd")) or to_num(chosen.get("min_real_usd"))
+        base_floor = (
+            to_num(chosen.get("p10_usd"))
+            or (float(chosen.get("p25_usd")) * 0.88 if to_num(chosen.get("p25_usd")) else None)
+            or to_num(chosen.get("min_real_usd"))
+        )
         if base_floor is None or base_floor <= 0:
             continue
         static_pair = g2g_floor_for_lds(q)
@@ -2523,8 +2584,16 @@ def _select_effective_intl_floors(
             if base_floor < lo_bound or base_floor > hi_bound:
                 base_floor = max(lo_bound, min(hi_bound, base_floor))
         floor_usd = max(10, round(float(base_floor)))
-        raw_ceil = to_num(chosen.get("p50_usd")) or to_num(chosen.get("p75_usd")) or round(floor_usd * 1.35)
-        ceil_usd = max(floor_usd + 40, round(float(raw_ceil)))
+        raw_ceil = (
+            float(chosen.get("p50_usd")) * 0.90
+            if to_num(chosen.get("p50_usd"))
+            else (
+                float(chosen.get("p75_usd")) * 0.82
+                if to_num(chosen.get("p75_usd"))
+                else round(floor_usd * 1.32)
+            )
+        )
+        ceil_usd = max(floor_usd + 35, round(float(raw_ceil)))
         overrides[q] = (floor_usd, ceil_usd)
         sources[q] = source_labels.get(str(chosen.get("fonte") or ""), "Eldorado ao vivo")
 
@@ -2819,6 +2888,7 @@ def compute_inventory_summary(conn: sqlite3.Connection, fx_rates: dict[str, floa
         ("pa", "PlayerAuctions", "preco_pa_usd", PLATFORM_FEES["PlayerAuctions"]),
     ):
         gross_usd = 0.0
+        net_brl = 0
         priced_count = 0
         fallback_count = 0
         for it in ativos:
@@ -2835,8 +2905,9 @@ def compute_inventory_summary(conn: sqlite3.Connection, fx_rates: dict[str, floa
                 else:
                     p_use = 0.0
             gross_usd += p_use
+            if p_use > 0:
+                net_brl += calc_real_net_brl(p_use, usd_brl, fee_pct=fee_pct)
         net_usd = round(gross_usd * (1.0 - fee_pct / 100.0), 2)
-        net_brl = round(net_usd * WITHDRAW_SPREAD_FACTOR * usd_brl)
         profit_brl = round(net_brl - investido_estoque)
         roi_pct = round((profit_brl / investido_estoque) * 100) if investido_estoque > 0 else None
         sim_sell_all[plat_key] = {
@@ -3005,7 +3076,7 @@ def get_account_detail(conn: sqlite3.Connection, anuncio_id: int) -> dict | None
     if realistic_usd and realistic_usd > 0:
         for plat in ("PlayerAuctions", "Eldorado", "G2G"):
             fee_pct = PLATFORM_FEES[plat]
-            net_brl = round(float(realistic_usd) * (1.0 - fee_pct / 100.0) * WITHDRAW_SPREAD_FACTOR * usd_brl)
+            net_brl = calc_real_net_brl(float(realistic_usd), usd_brl, fee_pct=fee_pct)
             profit_brl = round(net_brl - cost_total) if cost_total is not None else None
             roi_pct = round((profit_brl / cost_total) * 100) if (profit_brl is not None and cost_total and cost_total > 0) else None
             resale_sim.append({
@@ -3081,3 +3152,107 @@ def set_ai_cache(conn: sqlite3.Connection, text_hash: str, model: str, result_li
         (str(text_hash), str(model or ""), json.dumps(result_list, ensure_ascii=False), now_s),
     )
     conn.commit()
+
+
+def repair_ld_counts_and_prices_v1(conn: sqlite3.Connection, force: bool = False) -> dict:
+    """Migração one-shot: limpa lds_canonicos, corrige qtd_lds contaminada por nat5/LD4 e travas de queda falsa."""
+    if not force and get_meta(conn, "repair_ld5_roi_v1") == "done":
+        return {"skipped": True, "tiers_recomputed": 0, "qtd_fixed": 0, "archived": 0, "prices_restored": 0}
+
+    tiers_json = Path(__file__).resolve().parent / "tiers_ld.json"
+    if tiers_json.exists():
+        sync_tiers_from_json(conn, tiers_json)
+    tier_map, patterns = load_tier_dictionary(conn)
+
+    rows = conn.execute("SELECT * FROM anuncios").fetchall()
+    qtd_fixed = 0
+    archived = 0
+    prices_restored = 0
+    explicit_count_re = re.compile(
+        r"\b\d{1,2}\s*(?:naturais\s+l&?n?ds?|l&?n?d'?s?5?|lnds?|dls?)\b|\b(?:quad|quadra|triple|triplo|dual|double)\s+l&?n?d\b",
+        re.I,
+    )
+    bad_nat_ld_re = re.compile(r"\bnat\s*[345]\s*\*?\s*l&?n?d'?s?\b|\b[345]\s*[*★☆]\s*l&?n?d", re.I)
+
+    for r in rows:
+        d = dict(r)
+        aid = int(d["id"])
+        lds_txt = str(d.get("lds_texto") or "")
+        lds_low = strip_accents(lds_txt).lower()
+        obs = str(d.get("obs_preco") or "")
+        obs_low = strip_accents(obs).lower()
+
+        canon_lds = extract_canonical_lds(lds_txt, patterns)
+        tier_max, qtd_tier_s, has_luci = evaluate_lds_meta(canon_lds, lds_txt, to_int(d.get("qtd_lds")), tier_map)
+        new_qtd = to_int(d.get("qtd_lds"))
+
+        # Corrige contagem inflada por "NAT 4 LD'S" / "NAT 5 LD" ou por não-LD5 listados sem contagem explícita
+        has_bad_nat_tag = bool(bad_nat_ld_re.search(lds_txt))
+        clean_for_explicit = bad_nat_ld_re.sub(" ", lds_txt)
+        has_explicit = bool(explicit_count_re.search(clean_for_explicit))
+        has_non_ld5 = bool(NON_LD5_TOKEN_RE.search(lds_low))
+        has_open_plus = bool(OPEN_PLUS_RE.search(lds_low))
+
+        if not has_open_plus and ((has_bad_nat_tag and not has_explicit) or (not has_explicit and has_non_ld5)):
+            if len(canon_lds) >= 1:
+                if new_qtd != len(canon_lds):
+                    new_qtd = len(canon_lds)
+                    qtd_fixed += 1
+            elif has_bad_nat_tag and new_qtd in (3, 4, 5):
+                new_qtd = None
+                qtd_fixed += 1
+
+        # Reavalia tier_max com new_qtd
+        tier_max, qtd_tier_s, has_luci = evaluate_lds_meta(canon_lds, lds_txt, new_qtd, tier_map)
+        new_status = str(d.get("status") or "ativo")
+        if new_status == "ativo" and not is_eligible_account(new_qtd, has_luci, canon_lds, lds_txt):
+            new_status = "ignorado"
+            archived += 1
+
+        # Restaura quedas absurdas cruzadas (ex.: preco_inicial >= 1500 -> preco < 40% sem "desapego")
+        new_preco = to_num(d.get("preco_brl"))
+        p_ini = to_num(d.get("preco_inicial_brl"))
+        new_obs = obs
+        has_disc_cue = any(k in f"{obs_low} {lds_low}" for k in ("desapego", "promo", "urgente", "liquidacao", "queima"))
+        if (
+            new_status == "ativo"
+            and p_ini is not None
+            and p_ini >= 1500
+            and new_preco is not None
+            and new_preco < p_ini * 0.40
+            and not has_disc_cue
+        ):
+            new_preco = p_ini
+            new_obs = re.sub(r"📉 Baixou de [^|]+\|?\s*", "", new_obs).strip()
+            prices_restored += 1
+
+        conn.execute(
+            "UPDATE anuncios SET qtd_lds=?, lds_canonicos=?, tier_max=?, qtd_tier_s=?, tem_lucifer=?, "
+            "status=?, preco_brl=?, obs_preco=?, discord_notificado=CASE WHEN ?='ignorado' THEN 1 ELSE discord_notificado END "
+            "WHERE id=?",
+            (
+                new_qtd,
+                json.dumps(canon_lds, ensure_ascii=False),
+                tier_max,
+                qtd_tier_s,
+                int(has_luci),
+                new_status,
+                new_preco,
+                new_obs,
+                new_status,
+                aid,
+            ),
+        )
+        conn.execute("DELETE FROM anuncio_lds WHERE anuncio_id=?", (aid,))
+        for ld in canon_lds:
+            conn.execute("INSERT OR IGNORE INTO anuncio_lds (anuncio_id, ld_canonico) VALUES (?, ?)", (aid, ld))
+
+    set_meta(conn, "repair_ld5_roi_v1", "done")
+    conn.commit()
+    return {
+        "skipped": False,
+        "tiers_recomputed": len(rows),
+        "qtd_fixed": qtd_fixed,
+        "archived": archived,
+        "prices_restored": prices_restored,
+    }

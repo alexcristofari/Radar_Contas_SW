@@ -50,6 +50,7 @@ export function createOppState() {
     profit250: false,
     lucifer: false,
     below: false,
+    onlyGlobalEu: false,
     showLatam: false,
     popoverOpen: false,
   };
@@ -83,6 +84,7 @@ function filterAccounts(accounts, st, searchQuery) {
     }
 
     if (st.srv && a.srv_norm !== st.srv) return false;
+    if (st.onlyGlobalEu && a.srv_norm !== "Global" && a.srv_norm !== "Europa") return false;
     if (st.orig && !(a.origens || "").toLowerCase().includes(st.orig.toLowerCase())) return false;
     if (st.lds) {
       if (st.lds === "5+") { if ((a.qtd_lds ?? -1) < 5) return false; }
@@ -170,7 +172,7 @@ function renderRoiCell(a) {
   const sign = a.g2g_profit_mid >= 0 ? "+" : "";
   return `
     <div class="roi-main num ${cls}">${sign}${fmtBRL(a.g2g_profit_mid)} <span style="font-weight:500">(${a.g2g_roi_mid ?? 0}%)</span></div>
-    <div class="price-sub num">${a.g2g_usd_mid ? `Est. ${fmtUSD(a.g2g_usd_mid)} G2G` : ""}${a.pct_vs_p50 != null ? ` • ${a.pct_vs_p50 > 0 ? "+" : ""}${Math.round(a.pct_vs_p50)}% P50` : ""}</div>
+    <div class="price-sub num">${a.g2g_usd_mid ? `Est. ${fmtUSD(a.g2g_usd_mid)} Eldorado (líq. Nubank)` : ""}${a.pct_vs_p50 != null ? ` • ${a.pct_vs_p50 > 0 ? "+" : ""}${Math.round(a.pct_vs_p50)}% P50` : ""}</div>
   `;
 }
 
@@ -231,6 +233,7 @@ export function renderOpportunities(root, payload, st, searchQuery, handlers) {
         ${WINDOWS.map(w => `<button class="pill ${st.window === w.v ? "active" : ""}" data-win="${w.v}" type="button">${esc(w.lbl)}</button>`).join("")}
       </div>
       <div class="toolbar-group">
+        <button class="pill ${st.onlyGlobalEu ? "active" : ""}" id="btn-only-ge" type="button">Só Global/EU</button>
         <button class="pill ${st.rmode === "seen" ? "active" : ""}" data-rmode="seen" type="button">Recentes + Reposts</button>
         <button class="pill ${st.rmode === "added" ? "active" : ""}" data-rmode="added" type="button">Só Inéditas</button>
         <button class="btn btn-sm ${advCount ? "btn-primary" : ""}" id="btn-adv-filters" type="button">${ico("sliders", 14)} Filtros${advCount ? ` (${advCount})` : ""}</button>
@@ -363,6 +366,8 @@ export function renderOpportunities(root, payload, st, searchQuery, handlers) {
   root.querySelectorAll("[data-rmode]").forEach(b => {
     b.onclick = () => { st.rmode = b.dataset.rmode; handlers.rerender(); };
   });
+  const btnOnlyGe = document.getElementById("btn-only-ge");
+  if (btnOnlyGe) btnOnlyGe.onclick = () => { st.onlyGlobalEu = !st.onlyGlobalEu; handlers.rerender(); };
   const sortSel = document.getElementById("opp-sort");
   if (sortSel) sortSel.onchange = e => { st.sort = e.target.value; handlers.rerender(); };
 
