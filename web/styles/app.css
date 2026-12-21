@@ -778,6 +778,126 @@ input, select, textarea { caret-color: var(--accent-solid); font-family: inherit
   background: rgba(255, 255, 255, 0.02);
 }
 
+/* Price-Band Filter Bar (Oportunidades) */
+.price-band-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+.price-band-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-right: 4px;
+  white-space: nowrap;
+}
+.band-pill .band-count {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  margin-left: 2px;
+}
+.band-pill.active {
+  background: var(--accent-grad);
+  border-color: transparent;
+  color: #fff;
+}
+.band-pill.active .band-count {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+/* Goal Hero Card (Top of Meu Estoque) */
+.goal-hero {
+  background: linear-gradient(135deg, rgba(38, 5, 29, 0.92), var(--bg-surface) 70%);
+  border: 1px solid rgba(217, 70, 155, 0.36);
+  border-radius: var(--radius-md);
+  padding: 18px 20px;
+  margin-bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.goal-hero-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.goal-hero-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.goal-hero-eyebrow {
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+.goal-hero-value {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--sem-profit);
+  line-height: 1.15;
+}
+.goal-hero-pct {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.goal-hero-badge {
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-strong);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+.goal-hero-track {
+  position: relative;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.goal-hero-proj {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: rgba(245, 185, 66, 0.28);
+  border-radius: 999px;
+}
+.goal-hero-fill {
+  position: relative;
+  height: 100%;
+  background: var(--accent-grad);
+  border-radius: 999px;
+}
+.goal-hero-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 18px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.goal-hero-foot strong {
+  color: var(--text-primary);
+}
+
 /* Responsive */
 @media (max-width: 1024px) {
   .inv-metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -804,5 +924,8 @@ input, select, textarea { caret-color: var(--accent-solid); font-family: inherit
   .inv-metrics-grid, .inv-eval-tiers { grid-template-columns: 1fr; }
   .form-grid-4, .sim-grid, .popover-grid { grid-template-columns: 1fr; }
   .data-table th, .data-table td { padding: 8px 9px; }
+  .price-band-label { width: 100%; margin-right: 0; }
+  .goal-hero { padding: 14px 15px; }
+  .goal-hero-value { font-size: 20px; }
   .hide-sm { display: none; }
 }

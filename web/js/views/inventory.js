@@ -91,18 +91,26 @@ function renderGoal2027Bar(s) {
   if (!g) return "";
   const pct = Math.min(100, Math.max(0, Number(g.pct || 0)));
   const projPct = Math.min(100, Math.max(pct, Number(g.projected_pct || pct)));
+  const remBrl = g.remaining_brl != null ? Number(g.remaining_brl) : Math.max(0, Number(g.target_brl || 100000) - Number(g.current_brl || 0));
   return `
-    <section class="drawer-section" id="inv-goal-2027" style="padding:16px 18px;margin-bottom:14px">
-      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:10px">
-        <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap">
-          <h3 class="drawer-sec-title" style="margin:0">Meta 2027 &bull; R$ 100.000</h3>
-          <span class="num" style="font-size:14px;font-weight:700;color:var(--sem-profit)">${fmtBRL(g.current_brl)} <span class="muted" style="font-weight:500">(${pct.toFixed(1)}%)</span></span>
+    <section class="goal-hero" id="inv-goal-2027" aria-label="Meta 2027">
+      <div class="goal-hero-top">
+        <div class="goal-hero-main">
+          <div class="goal-hero-eyebrow">Meta 2027 &bull; ${fmtBRL(g.target_brl || 100000)}</div>
+          <div class="goal-hero-value num">
+            <span>${fmtBRL(g.current_brl)}</span>
+            <span class="goal-hero-pct">${pct.toFixed(1)}%</span>
+          </div>
         </div>
-        <span class="muted num" style="font-size:12px">Ritmo necessário: <strong style="color:var(--text-primary)">${fmtBRL(g.needed_per_month_brl)}/mês</strong> (${g.months_left}m até 31/12/27) &bull; com estoque atual: <strong style="color:var(--sem-gold)">${fmtBRL(g.projected_brl)}</strong> (${projPct.toFixed(1)}%)</span>
+        <div class="goal-hero-badge num">Faltam ${fmtBRL(remBrl)}</div>
       </div>
-      <div style="position:relative;height:10px;border-radius:999px;background:var(--bg-canvas);border:1px solid var(--border);overflow:hidden">
-        <div style="position:absolute;inset:0 auto 0 0;width:${projPct}%;background:rgba(245,185,66,0.28);border-radius:999px"></div>
-        <div style="position:relative;height:100%;width:${pct}%;background:var(--accent-grad);border-radius:999px"></div>
+      <div class="goal-hero-track">
+        <div class="goal-hero-proj" style="width:${projPct}%"></div>
+        <div class="goal-hero-fill" style="width:${pct}%"></div>
+      </div>
+      <div class="goal-hero-foot num">
+        <span>Ritmo necessário: <strong>${fmtBRL(g.needed_per_month_brl)}/mês</strong> (${g.months_left}m até 31/12/27)</span>
+        <span>Projeção c/ estoque atual: <strong style="color:var(--sem-gold)">${fmtBRL(g.projected_brl)}</strong> (${projPct.toFixed(1)}%)</span>
       </div>
     </section>
   `;
@@ -352,7 +360,11 @@ export function renderInventoryView(root, payload, invUiState, handlers) {
   const soldItems = items.filter(x => x.status === "vendida");
   const activeCount = activeItems.length;
 
+  const simHtml = renderSellAllSimulator(s);
+
   root.innerHTML = `
+    ${renderGoal2027Bar(s)}
+
     <div class="view-head">
       <div>
         <h1 class="view-title">Meu Estoque &amp; ROI Real</h1>
@@ -457,13 +469,14 @@ export function renderInventoryView(root, payload, invUiState, handlers) {
       ` : `<div class="surface-panel"><div class="empty-state">Nenhuma conta ativa em estoque no momento.</div></div>`}
     </section>
 
-    <section class="inv-section">
-      <div class="inv-sec-head">
-        <h2 class="inv-sec-title">Projeção Financeira &amp; Meta 2027</h2>
-      </div>
-      ${renderGoal2027Bar(s)}
-      ${renderSellAllSimulator(s)}
-    </section>
+    ${simHtml ? `
+      <section class="inv-section">
+        <div class="inv-sec-head">
+          <h2 class="inv-sec-title">Simulador de Venda Total do Estoque</h2>
+        </div>
+        ${simHtml}
+      </section>
+    ` : ""}
 
     ${renderSoldHistorySection(soldItems)}
 

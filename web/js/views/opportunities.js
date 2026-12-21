@@ -18,12 +18,31 @@ const WINDOWS = [
   { v: "48", lbl: "48h" },
 ];
 
+const PRICE_BANDS = [
+  { id: "", lbl: "Todas as faixas" },
+  { id: "lt250", lbl: "Abaixo de R$ 250" },
+  { id: "250_500", lbl: "R$ 250 – 500" },
+  { id: "500_1000", lbl: "R$ 500 – 1.000" },
+  { id: "gt1000", lbl: "Acima de R$ 1.000" },
+];
+
+function matchesPriceBand(a, band) {
+  if (!band) return true;
+  if (a.preco_brl == null || a.preco_brl <= 0) return false;
+  if (band === "lt250") return a.preco_brl < 250;
+  if (band === "250_500") return a.preco_brl >= 250 && a.preco_brl <= 500;
+  if (band === "500_1000") return a.preco_brl > 500 && a.preco_brl <= 1000;
+  if (band === "gt1000") return a.preco_brl > 1000;
+  return true;
+}
+
 export function createOppState() {
   return {
     preset: "recent",
     sort: "recent",
     rmode: "seen",
     window: "all",
+    priceBand: "",
     srv: "",
     lds: "",
     orig: "",
@@ -161,7 +180,12 @@ export function renderOpportunities(root, payload, st, searchQuery, handlers) {
   const activeBR = (payload.accounts || []).filter(a => (a.status || "ativo") === "ativo" && !a.is_latam);
   const news6h = activeBR.filter(a => a.added_hours_ago != null && a.added_hours_ago <= 6).length;
 
-  const filtered = sortAccounts(filterAccounts(payload.accounts, st, searchQuery), st);
+  const baseFiltered = filterAccounts(payload.accounts, st, searchQuery);
+  const bandCounts = {};
+  for (const b of PRICE_BANDS) {
+    bandCounts[b.id] = b.id ? baseFiltered.filter(a => matchesPriceBand(a, b.id)).length : baseFiltered.length;
+  }
+  const filtered = sortAccounts(baseFiltered.filter(a => matchesPriceBand(a, st.priceBand)), st);
   const advCount = [st.srv, st.lds, st.orig, st.roi40, st.profit250, st.lucifer, st.below, st.showLatam].filter(Boolean).length;
 
   root.innerHTML = `
@@ -261,6 +285,15 @@ export function renderOpportunities(root, payload, st, searchQuery, handlers) {
       </div>
     </div>
 
+    <div class="price-band-bar" id="opp-price-bands" role="group" aria-label="Faixas de preço">
+      <span class="price-band-label">Faixa de preço:</span>
+      ${PRICE_BANDS.map(b => `
+        <button class="pill band-pill ${st.priceBand === b.id ? "active" : ""}" data-pband="${b.id}" type="button">
+          ${esc(b.lbl)} <span class="band-count">${bandCounts[b.id] ?? 0}</span>
+        </button>
+      `).join("")}
+    </div>
+
     <div class="surface-panel">
       <div class="table-scroll">
         <table class="data-table">
@@ -319,6 +352,13 @@ export function renderOpportunities(root, payload, st, searchQuery, handlers) {
   });
   root.querySelectorAll("[data-win]").forEach(b => {
     b.onclick = () => { st.window = b.dataset.win; handlers.rerender(); };
+  });
+  root.querySelectorAll("[data-pband]").forEach(b => {
+    b.onclick = () => {
+      const next = b.dataset.pband;
+      st.priceBand = next && st.priceBand === next ? "" : next;
+      handlers.rerender();
+    };
   });
   root.querySelectorAll("[data-rmode]").forEach(b => {
     b.onclick = () => { st.rmode = b.dataset.rmode; handlers.rerender(); };
