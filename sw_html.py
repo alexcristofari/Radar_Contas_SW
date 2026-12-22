@@ -1087,6 +1087,9 @@ def build_dashboard_payload(conn) -> dict:
     market = sw_db.compute_market_detailed(conn)
     fx_rates = sw_db.get_fx_rates(conn)
     floor_overrides = sw_db.get_effective_floor_overrides(conn)
+    intl_offers_raw = sw_db.list_intl_offers_history(conn)
+    intl_buckets = sw_db._bucket_intl_offers(intl_offers_raw)
+    intelligence_v3 = sw_db.compute_v3_intelligence_stats(conn)
     eval_details = market["eval_details"]
     rows = conn.execute("SELECT * FROM anuncios WHERE status IN ('ativo', 'vendido', 'expirado') ORDER BY id DESC").fetchall()
 
@@ -1129,7 +1132,7 @@ def build_dashboard_payload(conn) -> dict:
             post_ts = last_seen_ts
             post_date_label = ""
 
-        g2g = sw_db.estimate_resale_margin(d, fx_rates=fx_rates, floor_overrides=floor_overrides)
+        g2g = sw_db.estimate_resale_margin(d, fx_rates=fx_rates, floor_overrides=floor_overrides, intl_offers=intl_buckets)
         if is_sold:
             sold_cnt += 1
         elif is_exp:
@@ -1185,6 +1188,12 @@ def build_dashboard_payload(conn) -> dict:
             "g2g_roi_mid": g2g.get("roi_mid") if g2g else None,
             "g2g_roi_rank_score": g2g.get("roi_rank_score") if g2g else None,
             "g2g_suspect": bool(g2g.get("price_suspect")) if g2g else False,
+            "g2g_confidence_score": g2g.get("confidence_score") if g2g else 0,
+            "g2g_confidence_level": g2g.get("confidence_level") if g2g else "baixa",
+            "g2g_ld_quality": g2g.get("ld_quality_score") if g2g else None,
+            "g2g_comps_count": g2g.get("comps_count") if g2g else 0,
+            "swift_base100": g2g.get("swift_base100") if g2g else None,
+            "collab_orig_count": g2g.get("collab_orig_count") if g2g else 0,
             "g2g_tip": g2g["discord_txt"].replace("**", "").replace("\n", " • ") if g2g else "",
             "is_bargain": is_bargain,
             "alert_tier": alert["tier"],
@@ -1213,6 +1222,7 @@ def build_dashboard_payload(conn) -> dict:
     return {
         "generated_at": now_dt.strftime("%d/%m/%Y %H:%M"),
         "fx_usd": round(float(fx_rates.get("USD", sw_db.USD_TO_BRL)), 2),
+        "intelligence_v3": intelligence_v3,
         "kpis": {
             "total": active_cnt,
             "vendidas": sold_cnt,

@@ -115,6 +115,30 @@ export async function openAccountDrawer(anuncioId, opts = {}) {
     const isExp = a.status === "expirado";
     const isWpp = (a.origens || "").toLowerCase().includes("whatsapp");
 
+    const comps = Array.isArray(g.matched_comps) ? g.matched_comps : [];
+    const confLvl = g.confidence_level || "baixa";
+    const confScore = g.confidence_score ?? 0;
+    const confCls = confLvl === "alta" ? "tag-profit" : confLvl === "media" ? "tag-gold" : "";
+    const statusLbl = st => {
+      if (st === "sumiu_rapido") return '<span class="tag tag-profit">Vendeu rápido</span>';
+      if (st === "sumiu") return '<span class="tag tag-info">Saiu do ar</span>';
+      if (st === "encalhada") return '<span class="tag tag-danger">Encalhada</span>';
+      return '<span class="tag">Ativa</span>';
+    };
+    const compsHtml = comps.length
+      ? comps.map(c => {
+          const cu = safeUrl(c.url);
+          return `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border);font-size:12px">
+              <div style="min-width:0;flex:1">
+                <div><strong class="num">${fmtUSD(c.price_usd)}</strong> <span class="muted">${esc(c.plataforma)} • ${c.qtd_lds}LD</span> ${statusLbl(c.status)}${c.days_alive ? ` <span class="muted">${Math.round(c.days_alive)}d</span>` : ""}</div>
+                <div class="muted" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.title || "")}</div>
+              </div>
+              ${cu ? `<a class="btn btn-sm" href="${esc(cu)}" target="_blank" rel="noopener">${ico("external", 12)} Ver</a>` : ""}
+            </div>`;
+        }).join("")
+      : `<div class="muted" style="font-size:12px">Aguardando primeira coleta v3 da Eldorado/PA para exibir concorrentes diretos.</div>`;
+
     const simHtml = (a.resale_sim && a.resale_sim.length)
       ? `<div class="sim-grid">${a.resale_sim.map(s => `
           <div class="sim-cell ${s.platform === "Eldorado" ? "best" : ""}">
@@ -177,9 +201,23 @@ export async function openAccountDrawer(anuncioId, opts = {}) {
         </div>
 
         <div class="drawer-section">
-          <h3 class="drawer-sec-title">Simulador Líquido (MID 10% + Spread 0,97× @ US$ ${Number(a.fx_usd || 5.6).toFixed(2)})</h3>
+          <h3 class="drawer-sec-title">Simulador Líquido Real Nubank (US$ ${Number(a.fx_usd || 5.6).toFixed(2)})</h3>
           ${a.cost_total_brl != null ? `<div class="muted" style="font-size:12px;margin-bottom:8px">Custo estimado na compra: <strong>${fmtBRL(a.cost_total_brl)}</strong> (${a.mid_incluso ? "mid incluso" : `inclui ${fmtBRL(a.mid_fee_brl)} mid`}) • Ref. BR: ${esc(a.vs_mercado || "—")}</div>` : ""}
           ${simHtml}
+        </div>
+
+        <div class="drawer-section" id="drawer-v3-comps">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+            <h3 class="drawer-sec-title" style="margin:0">Concorrentes Reais (Eldorado + PA)</h3>
+            <span class="tag ${confCls}">Confiança ${confLvl.toUpperCase()} (${confScore}%)</span>
+          </div>
+          <div class="muted" style="font-size:11.5px;margin-bottom:8px">
+            Score LDs: <strong style="color:var(--text-primary)">${g.ld_quality_score != null ? Number(g.ld_quality_score).toFixed(2) : "—"}</strong>
+            ${g.swift_base100 != null ? ` &bull; Swift Base 100: <strong style="color:var(--text-primary)">+${g.swift_base100}</strong>` : ""}
+            ${g.collab_orig_count ? ` &bull; Collabs orig.: <strong style="color:var(--sem-gold)">${g.collab_orig_count}</strong>` : ""}
+            &bull; Amostras: <strong style="color:var(--text-primary)">${g.comps_count ?? 0}</strong>
+          </div>
+          ${compsHtml}
         </div>
 
         <div class="drawer-section">

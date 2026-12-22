@@ -243,6 +243,9 @@ def _suggest_tier(
         return "A"
     if t == "C" and valor_score >= 55.0:
         return "B"
+    # Queridinhos da comunidade nunca sofrem downgrade automatico abaixo de S
+    if ld in sw_db.FAN_FAVORITE_LDS and t == "S":
+        return ""
     if t == "S" and valor_score <= 42.0 and amostras_eld >= 5:
         return "A"
     if t == "A" and valor_score <= 35.0 and amostras_eld >= 4:

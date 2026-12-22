@@ -275,7 +275,32 @@ function renderFloorsAndMetaTab(payload, marketState) {
     return (Number(b.valor_score ?? 0) - Number(a.valor_score ?? 0));
   });
 
+  const v3 = payload.intelligence_v3 || {};
+
   return `
+    <div class="stat-strip cols-4" id="market-v3-strip" style="margin-bottom:14px">
+      <div class="stat-card">
+        <div class="stat-label">Ofertas Rastreadas (v3)</div>
+        <div class="stat-value">${v3.total_tracked ?? 0}</div>
+        <div class="stat-note">Eldorado: ${v3.eldorado_count ?? 0} &bull; PA: ${v3.pa_count ?? 0}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Giro Real (&le; 7d)</div>
+        <div class="stat-value" style="color:var(--sem-profit)">${v3.fast_sold_count ?? 0}</div>
+        <div class="stat-note">Encalhadas (&ge; 14d): ${v3.stale_count ?? 0}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Spread Real PA vs Eldorado</div>
+        <div class="stat-value" style="color:var(--sem-gold)">${v3.pa_spread_pct != null ? `${v3.pa_spread_pct > 0 ? "+" : ""}${v3.pa_spread_pct}%` : "Aguard. PA"}</div>
+        <div class="stat-note">Rode Atualizar_Piso_PA.bat</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Backtest Vendas Reais</div>
+        <div class="stat-value">${v3.avg_error_pct != null ? `±${v3.avg_error_pct}%` : "Coletando"}</div>
+        <div class="stat-note">${v3.sold_backtest_n ?? 0} venda(s) calibrada(s)</div>
+      </div>
+    </div>
+
     <div class="toolbar" style="margin-bottom:10px">
       <div class="toolbar-group">
         <button class="pill ${srv === "Global" ? "active" : ""}" data-fsrv="Global" type="button">Global (Foco)</button>

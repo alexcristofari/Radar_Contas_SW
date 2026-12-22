@@ -270,6 +270,7 @@ class RadarWebHandler(BaseHTTPRequestHandler):
             "/api/wpp-sweep-24h",
             "/api/market-floors/refresh",
             "/api/market-floors/manual",
+            "/api/market-floors/pa-sync",
             "/api/ld-meta/apply-tier",
             "/api/inventory/save",
             "/api/inventory/sell",
@@ -280,7 +281,8 @@ class RadarWebHandler(BaseHTTPRequestHandler):
             self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
             return
         try:
-            length = min(int(self.headers.get("Content-Length") or "0"), 65536)
+            max_body = 2097152 if path == "/api/market-floors/pa-sync" else 65536
+            length = min(int(self.headers.get("Content-Length") or "0"), max_body)
             raw = self.rfile.read(length) if length > 0 else b"{}"
             body = json.loads(raw.decode("utf-8", errors="replace")) if raw.strip() else {}
             if not isinstance(body, dict):
@@ -393,6 +395,50 @@ class RadarWebHandler(BaseHTTPRequestHandler):
             finally:
                 conn.close()
             self._send_json(HTTPStatus.ACCEPTED, {"ok": True, "queued": True, "requested_at": req_ts})
+            return
+
+        if path == "/api/market-floors/pa-sync":
+            client_ip = (self.client_address[0] if self.client_address else "")
+            if not _is_lan_client(client_ip):
+                self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "lan_only"})
+                return
+            if not DB_PATH.exists():
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "db_missing"})
+                return
+            offers = body.get("offers")
+            if not isinstance(offers, list) or not offers:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "empty_offers"})
+                return
+            servers = tuple(str(s) for s in (body.get("servers") or ["Global", "Europa"]) if str(s) in ("Global", "Europa"))
+            ld_counts = tuple(int(q) for q in (body.get("ld_counts") or [4, 5, 6, 7, 8]) if str(q).isdigit())
+            now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            import sw_inventory_pricer
+            import sw_market_floor
+            conn = sw_db.get_connection(DB_PATH)
+            try:
+                snap = sw_db.record_intl_offers_snapshot(conn, offers, plataforma="PlayerAuctions", now_s=now_s)
+                saved = sw_market_floor.aggregate_offers_to_floors(
+                    conn,
+                    offers,
+                    plataforma="PlayerAuctions",
+                    fonte="assistido_pa",
+                    servers=servers or ("Global", "Europa"),
+                    ld_counts=ld_counts or (4, 5, 6, 7, 8),
+                )
+                sw_db.set_meta(conn, "pa_floors_last_run", now_s)
+                sw_inventory_pricer.price_all_active_inventory(conn, fetch_live=False)
+                sw_html.export_html(conn, HTML_PATH)
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "offers_recorded": snap,
+                        "floors_saved": len(saved),
+                        "updated_at": now_s,
+                    },
+                )
+            finally:
+                conn.close()
             return
 
         if path == "/api/market-floors/refresh":
@@ -761,27 +807,36 @@ def _start_windows_keep_awake():
 
 
 def _start_market_scheduler():
-    """Agendador leve: dispara 1x/dia após 04:15 a varredura de pisos Eldorado + Meta LDs."""
+    """Agendador leve: dispara 2x/dia (04:15 e 16:15) varredura Eldorado + giro real + Meta LDs."""
     stop_evt = threading.Event()
 
     def _sched_loop() -> None:
         while not stop_evt.wait(900.0):
             try:
                 now_dt = datetime.now()
-                if (now_dt.hour, now_dt.minute) < (4, 15):
+                hm = (now_dt.hour, now_dt.minute)
+                if hm >= (16, 15):
+                    slot = f"{now_dt.strftime('%Y-%m-%d')}:pm"
+                elif hm >= (4, 15):
+                    slot = f"{now_dt.strftime('%Y-%m-%d')}:am"
+                else:
                     continue
                 if not DB_PATH.exists():
                     continue
-                today_prefix = now_dt.strftime("%Y-%m-%d")
                 conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, timeout=3)
                 try:
                     row = conn.execute(
-                        "SELECT valor FROM radar_meta WHERE chave='market_floors_last_run' LIMIT 1"
+                        "SELECT valor FROM radar_meta WHERE chave='market_floors_last_slot' LIMIT 1"
                     ).fetchone()
-                    last_run = str(row[0] or "") if row else ""
+                    last_slot = str(row[0] or "") if row else ""
                 finally:
                     conn.close()
-                if not last_run.startswith(today_prefix):
+                if last_slot != slot:
+                    rw = sw_db.get_connection(DB_PATH)
+                    try:
+                        sw_db.set_meta(rw, "market_floors_last_slot", slot)
+                    finally:
+                        rw.close()
                     _spawn_market_floors(include_meta=True)
             except Exception:
                 pass

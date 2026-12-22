@@ -270,8 +270,13 @@ def fetch_eldorado_offers(
         if delay_s > 0:
             time.sleep(delay_s)
 
-    # Passada 2: buscas direcionadas ascendentes para pisos mais baratos de 5-8 LDs
-    for q in ("5LD", "5 LD", "6LD", "6 LD", "7LD", "7 LD", "8LD", "8 LD"):
+    # Passada 2: buscas direcionadas ascendentes para pisos mais baratos de 4-8 LDs e LDs ancora
+    targeted_queries = (
+        "4LD", "4 LD", "5LD", "5 LD", "6LD", "6 LD", "7LD", "7 LD", "8LD", "8 LD",
+        "Lucifer", "Zerath", "Nephthys", "Maximilian", "Giana", "Lora",
+        "Ragdoll", "Tian Lang", "Kovarci", "Wedjat", "Han",
+    )
+    for q in targeted_queries:
         data = _eldorado_get_json({
             "gameId": 29,
             "category": "Account",
@@ -388,7 +393,7 @@ def project_pa_from_eldorado(
     return updated
 
 
-def _extract_pa_offers_from_cards(cards: list[dict], server_hint: str = "Global") -> list[dict]:
+def _extract_pa_offers_from_cards(cards: list[dict], server_hint: str = "Global", forced_qtd: int | None = None) -> list[dict]:
     parsed_list: list[dict] = []
     for c in cards:
         title = str(c.get("title") or "").strip()
@@ -396,11 +401,17 @@ def _extract_pa_offers_from_cards(cards: list[dict], server_hint: str = "Global"
         m_p = re.search(r"(\d+(?:\.\d{1,2})?)", raw_p)
         if not m_p:
             continue
+        url = str(c.get("url") or "").strip()
+        oid = ""
+        m_id = re.search(r"/summoners-war-account/(\d+a?\d*)", url, re.I)
+        if m_id:
+            oid = m_id.group(1)
         item = parse_intl_offer(
             title=title,
             price_usd=float(m_p.group(1)),
             env_values=[{"id": "0" if server_hint == "Global" else "4", "value": server_hint}],
-            url=str(c.get("url") or ""),
+            offer_id=oid,
+            url=url,
             seller=str(c.get("seller") or ""),
             plataforma="PlayerAuctions",
         )
@@ -409,14 +420,32 @@ def _extract_pa_offers_from_cards(cards: list[dict], server_hint: str = "Global"
     return parsed_list
 
 
+def _push_pa_to_notebook(push_url: str, offers: list[dict], servers: tuple[str, ...], ld_counts: tuple[int, ...]) -> dict:
+    target = push_url.rstrip("/") + "/api/market-floors/pa-sync"
+    payload = json.dumps({
+        "offers": offers,
+        "servers": list(servers),
+        "ld_counts": list(ld_counts),
+    }, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        target,
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return json.loads(resp.read().decode("utf-8", errors="replace"))
+
+
 def scan_pa_assisted(
     conn,
-    servers: tuple[str, ...] = ("Global",),
-    ld_counts: tuple[int, ...] = TARGET_LDS,
+    servers: tuple[str, ...] = ("Global", "Europa"),
+    ld_counts: tuple[int, ...] = (4, 5, 6, 7, 8),
     interactive: bool = True,
     probe_html: str | None = None,
+    push_url: str = "",
 ) -> dict:
-    """Coleta assistida na PlayerAuctions com Chrome visível; nunca burla CAPTCHA/Cloudflare."""
+    """Coleta assistida na PlayerAuctions com navegador visível; nunca burla CAPTCHA/Cloudflare."""
     if probe_html is not None and is_antibot_page(probe_html):
         return {"ok": False, "status": "blocked_antibot", "saved": 0}
 
@@ -426,76 +455,101 @@ def scan_pa_assisted(
         return {"ok": False, "status": f"playwright_unavailable: {exc}", "saved": 0}
 
     PA_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
-    collected: list[dict] = []
+    collected_by_key: dict[str, dict] = {}
     blocked = False
 
+    query_plan: list[tuple[str, str]] = []
+    for srv in servers:
+        q_lds = ld_counts if srv == "Global" else tuple(q for q in ld_counts if q <= 7)
+        for q in q_lds:
+            query_plan.append((srv, f"{q} LD"))
+    if "Global" in servers:
+        for ld_kw in ("Lucifer", "Zerath", "Nephthys", "Maximilian"):
+            query_plan.append(("Global", ld_kw))
+
     with sync_playwright() as p:
-        ctx = p.chromium.launch_persistent_context(
-            str(PA_PROFILE_DIR),
-            channel="chrome",
-            headless=False,
-            args=["--disable-blink-features=AutomationControlled"],
-        )
+        ctx = None
+        for ch in ("chrome", "msedge"):
+            try:
+                ctx = p.chromium.launch_persistent_context(
+                    str(PA_PROFILE_DIR),
+                    channel=ch,
+                    headless=False,
+                    args=["--disable-blink-features=AutomationControlled"],
+                )
+                print(f"[PA Assistido] Navegador aberto ({ch}) — {len(query_plan)} buscas planejadas.")
+                break
+            except Exception:
+                continue
+        if ctx is None:
+            return {"ok": False, "status": "browser_unavailable", "saved": 0}
+
         try:
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
-            for srv in servers:
+            for idx, (srv, kw) in enumerate(query_plan, 1):
                 pa_srv = "Global" if srv == "Global" else "Europe"
-                for q in ld_counts:
-                    url = (
-                        f"https://www.playerauctions.com/summoners-war-account/"
-                        f"?Keyword={q}+LD&ServerName={pa_srv}&SortField=lowest-price"
+                kw_enc = urllib.parse.quote_plus(kw)
+                url = (
+                    f"https://www.playerauctions.com/summoners-war-account/"
+                    f"?Keyword={kw_enc}&ServerName={pa_srv}&SortField=lowest-price"
+                )
+                print(f"[PA Assistido] ({idx}/{len(query_plan)}) {srv} • {kw}...")
+                page.goto(url, wait_until="domcontentloaded", timeout=35000)
+                time.sleep(2.2)
+                body_txt = page.content()
+                title_txt = page.title()
+                if is_antibot_page(f"{title_txt}\n{body_txt[:4000]}"):
+                    if not interactive:
+                        blocked = True
+                        break
+                    print(
+                        f"\n[PA Assistido] Verificação humana detectada em {srv} • {kw}.\n"
+                        "Resolva na janela aberta do navegador e pressione ENTER para continuar (ou 'q' + ENTER para encerrar): "
                     )
-                    page.goto(url, wait_until="domcontentloaded", timeout=30000)
-                    time.sleep(2.0)
-                    body_txt = page.content()
-                    title_txt = page.title()
-                    if is_antibot_page(f"{title_txt}\n{body_txt[:4000]}"):
-                        if not interactive:
-                            blocked = True
-                            break
-                        print(
-                            f"\n[PA Assistido] Verificação humana detectada para {srv} {q} LD.\n"
-                            "Resolva na janela do Chrome aberta e pressione ENTER para continuar (ou digite 'q' + ENTER para encerrar): "
-                        )
-                        ans = input().strip().lower()
-                        if ans == "q":
-                            blocked = True
-                            break
-                        time.sleep(1.5)
-                        if is_antibot_page(page.title()):
-                            blocked = True
-                            break
+                    ans = input().strip().lower()
+                    if ans == "q":
+                        blocked = True
+                        break
+                    time.sleep(1.5)
+                    if is_antibot_page(page.title()):
+                        blocked = True
+                        break
 
-                    cards = page.evaluate(
-                        """() => {
-                            const out = [];
-                            const els = document.querySelectorAll('.offer-card, [class*="OfferCard"], .offer-list-item, tr, article');
-                            for (const el of els) {
-                                const text = (el.innerText || '').trim();
-                                if (!text || text.length < 15) continue;
-                                const a = el.querySelector('a[href*="/summoners-war-account/"]');
-                                if (!a) continue;
-                                const pm = text.match(/\\$\\s*([\\d,]+(?:\\.\\d{1,2})?)/);
-                                if (!pm) continue;
-                                const titleEl = el.querySelector('h2, h3, .offer-title, [class*="title"]') || a;
-                                out.push({
-                                    title: (titleEl.innerText || a.innerText || '').trim(),
-                                    price: pm[1],
-                                    url: a.href || '',
-                                });
-                            }
-                            return out;
-                        }"""
-                    )
-                    collected.extend(_extract_pa_offers_from_cards(cards or [], server_hint=srv))
-                if blocked:
-                    break
+                cards = page.evaluate(
+                    """() => {
+                        const out = [];
+                        const els = document.querySelectorAll('.offer-card, [class*="OfferCard"], .offer-list-item, [class*="offer-item"], tr, article');
+                        for (const el of els) {
+                            const text = (el.innerText || '').trim();
+                            if (!text || text.length < 15) continue;
+                            const a = el.querySelector('a[href*="/summoners-war-account/"]');
+                            if (!a) continue;
+                            const pm = text.match(/\\$\\s*([\\d,]+(?:\\.\\d{1,2})?)/);
+                            if (!pm) continue;
+                            const titleEl = el.querySelector('h2, h3, .offer-title, [class*="title"]') || a;
+                            out.push({
+                                title: (titleEl.innerText || a.innerText || '').trim(),
+                                price: pm[1],
+                                url: a.href || '',
+                            });
+                        }
+                        return out;
+                    }"""
+                )
+                parsed = _extract_pa_offers_from_cards(cards or [], server_hint=srv)
+                for it in parsed:
+                    dk = it.get("offer_id") or it.get("url") or f"{srv}:{it['qtd_lds']}:{it['title'][:60]}:{it['price_usd']}"
+                    collected_by_key[dk] = it
+                print(f"    -> +{len(parsed)} ofertas válidas (acumulado único: {len(collected_by_key)})")
+                time.sleep(1.0)
         finally:
             ctx.close()
 
+    collected = list(collected_by_key.values())
     if blocked and not collected:
         return {"ok": False, "status": "blocked_antibot", "saved": 0}
 
+    snap = sw_db.record_intl_offers_snapshot(conn, collected, plataforma="PlayerAuctions")
     saved = aggregate_offers_to_floors(
         conn,
         collected,
@@ -506,13 +560,31 @@ def scan_pa_assisted(
     )
     if saved:
         sw_db.set_meta(conn, "pa_floors_last_run", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
-    return {"ok": bool(saved), "status": "ok" if saved else "no_offers", "saved": len(saved), "offers": len(collected)}
+
+    push_res = None
+    if push_url and collected:
+        try:
+            push_res = _push_pa_to_notebook(push_url, collected, servers, ld_counts)
+            print(f"[PA Assistido] Sincronizado com notebook ({push_url}): {push_res}")
+        except Exception as exc:
+            push_res = {"ok": False, "error": str(exc)[:200]}
+            print(f"[PA Assistido] AVISO: falha ao enviar ao notebook: {exc}")
+
+    return {
+        "ok": bool(saved or collected),
+        "status": "ok" if (saved or collected) else "no_offers",
+        "saved": len(saved),
+        "offers": len(collected),
+        "snapshot": snap,
+        "pushed": push_res,
+    }
 
 
 def run_eldorado_sync(conn, include_meta: bool = True, export_html: bool = True) -> dict:
-    """Executa varredura Eldorado + projeção PA + cálculo opcional de LDs Meta + export HTML."""
+    """Executa varredura Eldorado + histórico de giro + projeção PA + Meta LDs + export HTML."""
     try:
         offers = fetch_eldorado_offers()
+        snap_res = sw_db.record_intl_offers_snapshot(conn, offers, plataforma="Eldorado")
         saved_eld = aggregate_offers_to_floors(conn, offers, plataforma="Eldorado", fonte="api_eldorado")
         proj_pa = project_pa_from_eldorado(conn)
         now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -536,6 +608,7 @@ def run_eldorado_sync(conn, include_meta: bool = True, export_html: bool = True)
         return {
             "ok": True,
             "offers": len(offers),
+            "snapshot": snap_res,
             "eldorado_rows": len(saved_eld),
             "pa_projected": proj_pa,
             "ld_meta_saved": meta_count,
@@ -552,7 +625,8 @@ def main() -> None:
     parser.add_argument("--db", default=str(DEFAULT_DB), help="Caminho do banco SQLite.")
     parser.add_argument("--eldorado", action="store_true", help="Atualizar pisos via API pública da Eldorado.")
     parser.add_argument("--meta", action="store_true", help="Recalcular ranking Meta RTA & LDs valiosos.")
-    parser.add_argument("--pa-assisted", action="store_true", help="Abrir Chrome visível para atualizar pisos PA.")
+    parser.add_argument("--pa-assisted", action="store_true", help="Abrir Chrome/Edge visível para atualizar pisos PA.")
+    parser.add_argument("--push-url", default="", help="URL do notebook para enviar ofertas PA (ex: http://192.168.15.49:8080).")
     parser.add_argument("--no-html", action="store_true", help="Não reexportar radar_sw.html.")
     args = parser.parse_args()
 
@@ -567,7 +641,7 @@ def main() -> None:
     conn = sw_db.get_connection(Path(args.db))
     try:
         if args.pa_assisted:
-            res_pa = scan_pa_assisted(conn, interactive=True)
+            res_pa = scan_pa_assisted(conn, interactive=True, push_url=args.push_url)
             print("PA_ASSISTED_RESULT", json.dumps(res_pa, ensure_ascii=False))
             if not args.no_html:
                 sw_html.export_html(conn, DEFAULT_HTML)

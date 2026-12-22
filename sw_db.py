@@ -328,6 +328,32 @@ def init_schema(conn: sqlite3.Connection) -> None:
             notas_calculo TEXT DEFAULT '',
             atualizado_em TEXT DEFAULT ''
         );
+        CREATE TABLE IF NOT EXISTS intl_offers_history (
+            offer_key TEXT PRIMARY KEY,
+            plataforma TEXT NOT NULL,
+            offer_id TEXT DEFAULT '',
+            servidor TEXT DEFAULT 'Global',
+            qtd_lds INTEGER,
+            price_usd REAL NOT NULL,
+            initial_price_usd REAL NOT NULL,
+            min_price_usd REAL NOT NULL,
+            title TEXT DEFAULT '',
+            url TEXT DEFAULT '',
+            seller TEXT DEFAULT '',
+            lds_canonicos TEXT DEFAULT '[]',
+            tem_lucifer INTEGER DEFAULT 0,
+            swift_max INTEGER,
+            has_collab_orig INTEGER DEFAULT 0,
+            ld_quality_score REAL DEFAULT 0.0,
+            first_seen TEXT NOT NULL,
+            last_seen TEXT NOT NULL,
+            missing_since TEXT DEFAULT '',
+            days_alive REAL DEFAULT 0.0,
+            status TEXT DEFAULT 'ativa',
+            seen_runs INTEGER DEFAULT 1
+        );
+        CREATE INDEX IF NOT EXISTS idx_intl_hist_plat_srv_q
+            ON intl_offers_history(plataforma, servidor, qtd_lds, status);
     """)
     for name, tier, aliases in DEFAULT_TIERS:
         conn.execute(
@@ -950,12 +976,276 @@ def g2g_floor_for_lds(qtd_lds: int | None, has_lucifer: bool = False) -> tuple[i
     return (350 + extra * 38, 500 + extra * 55)
 
 
+# =====================================================================
+# Radar SW Intelligence v3: Matriz Veterana LD, Swift 0.25x, Collab vs SW
+# =====================================================================
+SWIFT_CARRIER_BASE: dict[str, int] = {
+    "kabilla": 120, "lora": 120, "ethna": 119, "woonsa": 118,
+    "triton": 116, "yeonhong": 116, "eshir": 115, "sekhmet": 114,
+    "bernard": 111, "craig": 106, "moore": 105, "sagar": 105,
+    "clara": 103, "chiwu": 103, "bastet": 99, "tiana": 96,
+}
+_SWIFT_CARRIER_RE = re.compile(
+    r"(?:swi?ft|spd|speed)[^\n]{0,30}?\b(" + "|".join(SWIFT_CARRIER_BASE) + r")\b|"
+    r"\b(" + "|".join(SWIFT_CARRIER_BASE) + r")\b[^\n]{0,25}?(?:swi?ft|spd|speed|\+\s*\d{3})",
+    re.I,
+)
+_SWIFT_NUM_RE = re.compile(r"(?:swi?ft|sw\b|spd|max\s*spd|top\s*speed)[^\n]{0,18}?\+?(\d{3})", re.I)
+
+# Queridinhos da comunidade: nunca rebaixar por queda temporaria de win-rate na RTA
+FAN_FAVORITE_LDS: set[str] = {
+    "Lucifer", "Zerath", "Nephthys", "Maximillian", "Ragdoll",
+    "Giana", "Lora", "Asima", "Tian Lang", "Han", "Wedjat",
+}
+
+LD_MARKET_WEIGHT: dict[str, float] = {
+    "Lucifer": 3.20, "Zerath": 2.60, "Nephthys": 2.60, "Maximillian": 2.50,
+    "Ragdoll": 2.40, "Giana": 2.40, "Lora": 2.30, "Asima": 2.20, "Tian Lang": 2.20,
+    "Han": 2.10, "Wedjat": 2.10, "Veronica": 2.00, "Nicki": 2.00, "Yeonhong": 2.00,
+    "Julianne": 2.00, "Kovarci": 1.90, "Giselle": 1.90, "Talisman": 1.90,
+    "Velaska": 1.80, "Sylvia": 1.80, "N1X": 1.80, "Dark Stark": 1.80,
+    "Frieren Dark": 1.70, "Frieren Light": 1.70, "Gandalf Light": 1.70,
+    "Gandalf Dark": 1.60, "Pontos": 1.60, "Wolyung": 1.60, "51LV3R": 1.60,
+    "Trinity": 1.50, "Narsha": 1.50, "Valantis": 1.50, "Kiki": 1.50,
+    "Shun": 1.50, "Ongyouki": 1.50, "Pater": 1.40, "Berghild": 1.40,
+    "Beelzebub": 1.40, "Oberon": 1.40, "Gojo Light": 1.40, "Cadiz": 1.30,
+    "Akroma": 1.30, "Eleanor": 1.30, "Douman": 1.30, "Gojo Dark": 1.30,
+    "Tanjiro Light": 1.30, "Elenoa": 1.10, "Daniel": 1.00, "Vancliffe": 0.95,
+    "Destiny": 0.95, "Jaara": 0.75, "Lydia": 0.70, "Christine": 0.70,
+    "Ella": 0.65, "Maya": 0.65, "Ariana": 0.65, "Hanwul": 0.60,
+    "Valdemar": 0.55, "Rahul": 0.35,
+}
+LD_SPEED_LEAD_BONUS: dict[str, float] = {
+    "51LV3R": 0.45, "Trinity": 0.40, "Nephthys": 0.35, "Wedjat": 0.35,
+    "Pontos": 0.30, "Wolyung": 0.30, "Sylvia": 0.30, "Han": 0.25,
+}
+_ORIGINAL_COLLAB_RE = re.compile(r"\(\s*collab\s*\)|\bcollab\b", re.I)
+_SW_VERSION_RE = re.compile(r"\(\s*sw\s*\)|\bvers[aã]o\s+sw\b|\bsw\s+version\b", re.I)
+_EXPLICIT_COLLAB_CNT_RE = re.compile(r"\b([1-6])\s*(?:de\s+)?(?:vers[õo]es?\s+de\s+)?collabs?\b", re.I)
+
+
+def extract_swift_from_text(text: str) -> int | None:
+    """Extrai maior valor de +SPD Swift entre 180 e 260 de um título ou descrição."""
+    hits = [int(x) for x in _SWIFT_NUM_RE.findall(text or "") if 180 <= int(x) <= 260]
+    return max(hits) if hits else None
+
+
+def normalize_swift_base100(swift_max: int | None, text: str = "") -> int | None:
+    """Converte +SPD Swift pela formula real do SW: bonus Swift = +25% da base speed."""
+    if swift_max is None:
+        return None
+    val = int(swift_max)
+    if val < 150 or val > 280:
+        return val
+    low = strip_accents(str(text or "")).lower()
+    # Ignora se ja informar "base 100" explicitamente
+    if "base 100" in low or "b100" in low:
+        return val
+    m = _SWIFT_CARRIER_RE.search(low)
+    if m:
+        carrier = (m.group(1) or m.group(2) or "").lower()
+        base_spd = SWIFT_CARRIER_BASE.get(carrier)
+        if base_spd is not None:
+            delta = round(0.25 * (base_spd - 100))
+            return val - delta
+    return val
+
+
+def count_original_collabs(text: str) -> int:
+    """Conta Collabs originais (ignora versoes (SW) e contrapartes nativas Rick/Valdemar)."""
+    raw = str(text or "")
+    if not raw:
+        return 0
+    m_exp = _EXPLICIT_COLLAB_CNT_RE.search(raw)
+    explicit_cnt = int(m_exp.group(1)) if m_exp else 0
+
+    paren_orig = len(re.findall(r"\(\s*collab\s*\)", raw, re.I))
+    if paren_orig > 0:
+        return max(explicit_cnt, paren_orig)
+
+    # Conta segmentos separados que citam collab sem "(SW)" / "versao sw"
+    seg_orig = 0
+    for seg in re.split(r"[,+/\n;|•]+", raw):
+        if _ORIGINAL_COLLAB_RE.search(seg) and not _SW_VERSION_RE.search(seg):
+            if re.search(r"\b(?:rick|valdemar|skin\s+collab)\b", seg, re.I):
+                continue
+            seg_orig += 1
+    if seg_orig > 0:
+        return max(explicit_cnt, min(seg_orig, 4))
+    return explicit_cnt
+
+
+def compute_ld_quality_score(canon_lds: list[str], qtd_lds: int | None, text: str = "") -> float:
+    """Score medio ponderado de TODOS os LDs da conta (LDs > Runas, speed lead e collab original)."""
+    q = max(1, int(qtd_lds)) if qtd_lds and qtd_lds > 0 else max(1, len(canon_lds or []))
+    low = strip_accents(str(text or "")).lower()
+    if not canon_lds:
+        if "lucifer" in low or "light demon" in low:
+            return round(3.2 / max(1, q) + 0.85 * max(0, q - 1) / max(1, q), 3)
+        return 0.78
+
+    used_slots = 0
+    total = 0.0
+    for ld in canon_lds[:q]:
+        total += LD_MARKET_WEIGHT.get(ld, 0.85) + LD_SPEED_LEAD_BONUS.get(ld, 0.0)
+        used_slots += 1
+    if "kassandra" in low and not _SW_VERSION_RE.search(low) and "dark kassandra" in low:
+        total += 0.30
+    # Slots nao nomeados recebem peso conservador (0.85)
+    rem = max(0, q - used_slots)
+    total += rem * 0.85
+
+    collab_orig = count_original_collabs(text)
+    total += 0.55 * min(2, collab_orig)
+    return round(total / float(q), 3)
+
+
+def _bucket_intl_offers(intl_offers: list[dict] | None) -> dict[tuple[str, int], list[dict]]:
+    buckets: dict[tuple[str, int], list[dict]] = {}
+    for off in intl_offers or []:
+        srv = norm_server(str(off.get("servidor") or "Global")) or "global"
+        q = to_int(off.get("qtd_lds"))
+        if q is None or q <= 0:
+            continue
+        buckets.setdefault((srv, q), []).append(off)
+    return buckets
+
+
+def _weighted_quantile(pairs: list[tuple[float, float]], q: float) -> float:
+    """Quantil ponderado em lista de (valor, peso)."""
+    valid = sorted(((float(v), max(0.05, float(w))) for v, w in pairs), key=lambda x: x[0])
+    if not valid:
+        return 0.0
+    total_w = sum(w for _, w in valid)
+    target = total_w * max(0.0, min(1.0, q))
+    acc = 0.0
+    for v, w in valid:
+        acc += w
+        if acc >= target:
+            return v
+    return valid[-1][0]
+
+
+_TURNOVER_WEIGHT = {
+    "sumiu_rapido": 3.0,
+    "sumiu": 1.5,
+    "ativa": 1.0,
+    "encalhada": 0.25,
+}
+
+
+def match_intl_comps(
+    row: dict,
+    intl_offers_or_buckets: list[dict] | dict | None,
+    max_comps: int = 12,
+) -> dict:
+    """Seleciona concorrentes reais (Eldorado + PA) ponderados por giro e calcula percentis Eldorado-eq."""
+    empty = {"comps": [], "eld_p25": None, "eld_p50": None, "eld_p75": None, "raw_count": 0, "effective_n": 0}
+    if not intl_offers_or_buckets:
+        return empty
+    qtd = to_int(row.get("qtd_lds"))
+    if not qtd or qtd < 2:
+        return empty
+    ns = norm_server(row.get("servidor") or "")
+    srv_targets = (ns,) if ns in ("global", "europa", "asia") else ("global",)
+    canon_set = set(_parse_canon_lds(row.get("lds_canonicos")))
+    has_luci = bool(row.get("tem_lucifer")) or ("Lucifer" in canon_set)
+    row_ld_q = compute_ld_quality_score(sorted(canon_set), qtd, str(row.get("lds_texto") or ""))
+
+    if isinstance(intl_offers_or_buckets, dict):
+        candidates: list[dict] = []
+        for s_t in srv_targets:
+            for dq in (-1, 0, 1):
+                candidates.extend(intl_offers_or_buckets.get((s_t, qtd + dq)) or [])
+    else:
+        candidates = [
+            o for o in intl_offers_or_buckets
+            if (norm_server(str(o.get("servidor") or "Global")) or "global") in srv_targets
+            and o.get("qtd_lds") is not None
+            and abs(int(o["qtd_lds"]) - qtd) <= 1
+        ]
+
+    if not candidates:
+        return empty
+
+    scored: list[tuple[float, float, float, dict]] = []
+    for off in candidates:
+        off_q = to_int(off.get("qtd_lds"))
+        off_p = to_num(off.get("price_usd"))
+        if not off_q or not off_p or off_p <= 0:
+            continue
+        off_luci = bool(off.get("tem_lucifer"))
+        if has_luci != off_luci and qtd <= 5:
+            continue
+        off_canons = set(off.get("lds_canon") or _parse_canon_lds(off.get("lds_canonicos")))
+        overlap = len((canon_set & off_canons) - {"Lucifer"})
+        sim = 50.0 if off_q == qtd else 22.0
+        if has_luci and off_luci:
+            sim += 30.0
+        sim += 22.0 * min(overlap, 3)
+        off_ld_q = float(off.get("ld_quality_score") or 0.85)
+        q_diff = abs(off_ld_q - row_ld_q)
+        sim += max(-15.0, 18.0 - q_diff * 25.0)
+        if sim < 28.0:
+            continue
+
+        plat = str(off.get("plataforma") or "Eldorado")
+        # Converte PA -> equivalente Eldorado para não distorcer venda rápida
+        plat_eq = 0.90 if plat == "PlayerAuctions" else 1.0
+        scaled_usd = float(off_p) * ((qtd / float(off_q)) ** 0.85 if off_q != qtd else 1.0) * plat_eq
+        st = str(off.get("status") or "ativa")
+        t_w = _TURNOVER_WEIGHT.get(st, 1.0)
+        weight = t_w * (1.2 if off_q == qtd else 0.7) * (1.0 + 0.25 * min(overlap, 2))
+        scored.append((sim, round(scaled_usd, 2), round(weight, 3), {
+            "plataforma": plat,
+            "servidor": off.get("servidor") or "Global",
+            "qtd_lds": off_q,
+            "price_usd": round(float(off_p), 2),
+            "eld_eq_usd": round(scaled_usd, 2),
+            "status": st,
+            "days_alive": round(float(off.get("days_alive") or 0.0), 1),
+            "title": str(off.get("title") or "")[:130],
+            "url": str(off.get("url") or ""),
+            "seller": str(off.get("seller") or ""),
+            "overlap": overlap,
+            "weight": round(weight, 2),
+        }))
+
+    if not scored:
+        return empty
+
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    top = scored[:max_comps]
+    # Remove outliers extremos de queima (<0.65x) e encalhe (>2.2x) quando ha amostra >= 4
+    w_pairs = [(x[1], x[2]) for x in top]
+    if len(top) >= 4:
+        med0 = _weighted_quantile(w_pairs, 0.50)
+        filtered = [x for x in top if (0.65 * med0) <= x[1] <= (2.20 * med0)]
+        if len(filtered) >= 2:
+            top = filtered
+            w_pairs = [(x[1], x[2]) for x in top]
+
+    eld_p25 = round(_weighted_quantile(w_pairs, 0.25), 1)
+    eld_p50 = round(_weighted_quantile(w_pairs, 0.50), 1)
+    eld_p75 = round(_weighted_quantile(w_pairs, 0.75), 1)
+    top_comps = [x[3] for x in top[:5]]
+    return {
+        "comps": top_comps,
+        "eld_p25": eld_p25,
+        "eld_p50": eld_p50,
+        "eld_p75": eld_p75,
+        "raw_count": len(scored),
+        "effective_n": len(top),
+    }
+
+
 def estimate_resale_margin(
     row: dict,
     fx_rates: dict[str, float] | None = None,
     floor_overrides: dict[int, tuple[int, int]] | None = None,
+    intl_offers: list[dict] | dict | None = None,
 ) -> dict | None:
-    """Estima piso/realista/teto G2G descontando taxa da plataforma, spread de saque, mid e estágio."""
+    """Estima piso/realista/teto Eldorado (líquido real Nubank) com Matriz LD v3, Swift 0.25x e comps reais."""
     qtd = to_int(row.get("qtd_lds"))
     luci = bool(row.get("tem_lucifer"))
     pair = g2g_floor_for_lds(qtd, has_lucifer=luci)
@@ -991,9 +1281,18 @@ def estimate_resale_margin(
     srv_factor = SERVER_RESALE_FACTOR.get(ns, 0.90)
     srv_lbl = "Global" if ns == "global" else "Europa" if ns == "europa" else "Ásia" if ns == "asia" else "N/I"
 
+    lds_raw_txt = str(row.get("lds_texto") or "")
+    pvp_raw_txt = str(row.get("pvp_extras") or "")
+    runas_raw_txt = str(row.get("runas_speed") or "")
+    full_txt = f"{lds_raw_txt} {runas_raw_txt} {pvp_raw_txt}".strip()
+
+    sw_raw = to_int(row.get("swift_max")) or extract_swift_from_text(full_txt)
+    sw_b100 = normalize_swift_base100(sw_raw, full_txt)
+    collab_orig = count_original_collabs(full_txt)
+
     estagio_raw = (
         row.get("estagio")
-        or infer_stage(str(row.get("lds_texto") or ""), str(row.get("pvp_extras") or ""), to_int(row.get("swift_max")))
+        or infer_stage(lds_raw_txt, pvp_raw_txt, sw_b100)
     ).strip()
     estagio_key = estagio_raw.lower() if estagio_raw.lower() in STAGE_USD_WEIGHT else "mid"
     estagio_lbl = "Starter" if estagio_key == "starter" else "Endgame" if estagio_key == "endgame" else "Mid"
@@ -1001,22 +1300,30 @@ def estimate_resale_margin(
     canon_lds_list = _parse_canon_lds(row.get("lds_canonicos"))
     tier_max = str(row.get("tier_max") or "").strip().upper()
     q_s = to_int(row.get("qtd_tier_s")) or 0
-    sw = to_int(row.get("swift_max"))
-    lds_txt_low = strip_accents(str(row.get("lds_texto") or "")).lower()
+    lds_txt_low = strip_accents(lds_raw_txt).lower()
     is_anon = (not canon_lds_list and not luci) or ("ver album" in lds_txt_low and not canon_lds_list and not luci)
 
-    # Fator de qualidade real para evitar inflar contas anônimas ou só Tier B/C
+    # Peso 65-70% nos LDs (Matriz Veterana + Speed Lead + Collab original) / 30-35% em Runas
+    ld_quality = compute_ld_quality_score(canon_lds_list, qtd, full_txt)
     stage_w = STAGE_USD_WEIGHT[estagio_key]
     if is_anon:
         quality_mult = 0.82
-        if sw is None or sw < 215:
+        if sw_b100 is None or sw_b100 < 215:
             stage_w = min(stage_w, 0.20)
-    elif q_s == 0 and tier_max not in ("S+", "S", "A") and not luci and (sw is None or sw < 215):
-        quality_mult = 0.86
-        stage_w = min(stage_w, 0.25)
-    else:
+    elif ld_quality >= 1.65:
+        quality_mult = 1.15
+    elif ld_quality >= 1.38:
+        quality_mult = 1.06
+    elif ld_quality >= 1.15:
         quality_mult = 1.00
+    elif ld_quality >= 0.95:
+        quality_mult = 0.92
+    else:
+        quality_mult = 0.84
+        if sw_b100 is None or sw_b100 < 215:
+            stage_w = min(stage_w, 0.25)
 
+    # Bonus moderado de runas (usando Swift base 100 corrigido 0.25x!)
     bonus = 1.0
     bonus_tags = []
     if combo_boosted and combo_partners:
@@ -1024,30 +1331,70 @@ def estimate_resale_margin(
     elif lucifer_floored:
         bonus_tags.append("Lúcifer")
     elif luci:
-        bonus += 0.10 if qtd == 2 else 0.20
+        bonus += 0.08 if qtd == 2 else 0.14
         bonus_tags.append("Lúcifer")
-    if q_s >= 1:
-        bonus += min(0.16, 0.08 * q_s)
-        bonus_tags.append(f"{q_s}×Tier S")
-    if sw is not None and sw >= 225:
-        bonus += 0.10
-        bonus_tags.append(f"Swift {sw}")
-    elif sw is not None and sw >= 215:
-        bonus += 0.05
-        bonus_tags.append(f"Swift {sw}")
-    bonus = min(bonus, 1.35)
+    if collab_orig >= 1:
+        bonus_tags.append(f"{collab_orig}×Collab")
+    if sw_b100 is not None and sw_b100 >= 225:
+        bonus += 0.09 if ld_quality >= 1.0 else 0.05
+        bonus_tags.append(f"Swift {sw_b100}b100")
+    elif sw_b100 is not None and sw_b100 >= 215:
+        bonus += 0.05 if ld_quality >= 1.0 else 0.02
+        bonus_tags.append(f"Swift {sw_b100}b100")
+    bonus = min(bonus, 1.25)
 
-    floor_usd = round(pair[0] * srv_factor * quality_mult * bonus)
-    ceil_usd = round(pair[1] * srv_factor * quality_mult * bonus)
-    if ceil_usd < floor_usd + 15:
-        ceil_usd = floor_usd + 15
-    realistic_usd = round(floor_usd + (ceil_usd - floor_usd) * stage_w)
+    base_floor_usd = round(pair[0] * srv_factor * quality_mult * bonus)
+    base_ceil_usd = round(pair[1] * srv_factor * quality_mult * bonus)
+    if base_ceil_usd < base_floor_usd + 15:
+        base_ceil_usd = base_floor_usd + 15
+    base_mid_usd = round(base_floor_usd + (base_ceil_usd - base_floor_usd) * stage_w)
+
+    # Matching direto contra concorrentes reais (Eldorado + PA) ponderados por giro
+    match_res = match_intl_comps(row, intl_offers) if intl_offers else {"comps": [], "eld_p25": None, "eld_p50": None, "eld_p75": None, "raw_count": 0, "effective_n": 0}
+    eff_n = int(match_res["effective_n"] or 0)
+    if eff_n >= 4 and match_res["eld_p50"]:
+        w_comp = 0.65
+        floor_usd = round(w_comp * match_res["eld_p25"] + (1.0 - w_comp) * base_floor_usd)
+        realistic_usd = round(w_comp * match_res["eld_p50"] + (1.0 - w_comp) * base_mid_usd)
+        ceil_usd = round(w_comp * match_res["eld_p75"] + (1.0 - w_comp) * base_ceil_usd)
+    elif eff_n >= 2 and match_res["eld_p50"]:
+        w_comp = 0.45
+        floor_usd = round(w_comp * match_res["eld_p25"] + (1.0 - w_comp) * base_floor_usd)
+        realistic_usd = round(w_comp * match_res["eld_p50"] + (1.0 - w_comp) * base_mid_usd)
+        ceil_usd = round(w_comp * match_res["eld_p75"] + (1.0 - w_comp) * base_ceil_usd)
+    else:
+        floor_usd, realistic_usd, ceil_usd = base_floor_usd, base_mid_usd, base_ceil_usd
+
+    floor_usd = max(15, floor_usd)
+    realistic_usd = max(floor_usd + 5, realistic_usd)
+    ceil_usd = max(realistic_usd + 10, ceil_usd)
+
     net_min = calc_real_net_brl(floor_usd, usd_brl, fee_pct=PLATFORM_FEES["Eldorado"])
     net_mid = calc_real_net_brl(realistic_usd, usd_brl, fee_pct=PLATFORM_FEES["Eldorado"])
     net_max = calc_real_net_brl(ceil_usd, usd_brl, fee_pct=PLATFORM_FEES["Eldorado"])
     p_now = to_num(row.get("preco_brl"))
     fmt_r = lambda v: f"R$ {int(round(v)):,}".replace(",", ".")
     adj_note = f"{srv_lbl}" + (f" + {', '.join(bonus_tags)}" if bonus_tags else "")
+
+    # Selo de confianca (0-100)
+    conf_srv = 25 if ns in ("global", "europa") else (10 if ns == "asia" else 0)
+    conf_ld = 0 if is_anon else round(min(1.0, len(canon_lds_list) / max(1.0, float(qtd))) * 30)
+    price_suspect = is_price_suspect(qtd, p_now, f"{lds_raw_txt} {row.get('obs_preco') or ''}") if (p_now and p_now > 0) else False
+    conf_price = 15 if (p_now and p_now > 0 and not price_suspect) else 0
+    conf_comps = 25 if eff_n >= 5 else (18 if eff_n >= 3 else (10 if eff_n >= 1 else 0))
+    conf_runes = 5 if (sw_b100 is not None or bool(runas_raw_txt) or estagio_key != "mid") else 0
+    confidence_score = max(0, min(100, conf_srv + conf_ld + conf_price + conf_comps + conf_runes))
+    confidence_level = "alta" if confidence_score >= 80 else ("media" if confidence_score >= 55 else "baixa")
+
+    extra_v3 = {
+        "ld_quality_score": ld_quality,
+        "swift_base100": sw_b100,
+        "collab_orig_count": collab_orig,
+        "confidence_score": confidence_score,
+        "confidence_level": confidence_level,
+        "comps_count": eff_n,
+        "matched_comps": match_res["comps"],
+    }
 
     if p_now is not None and p_now > 0:
         mid_fee = estimate_mid_fee_brl(p_now, bool(row.get("mid_incluso")))
@@ -1057,7 +1404,6 @@ def estimate_resale_margin(
         profit_max = round(net_max - cost_total)
         roi_min = round((profit_min / cost_total) * 100)
         roi_mid = round((profit_mid / cost_total) * 100)
-        price_suspect = is_price_suspect(qtd, p_now, str(row.get("lds_texto") or "") + " " + str(row.get("obs_preco") or ""))
 
         if price_suspect:
             score = "⚠️ Conferir preço"
@@ -1080,13 +1426,13 @@ def estimate_resale_margin(
                 short = f"⚖️ Até +{fmt_r(profit_max)}"
             else:
                 score = "Sem margem"
-                short = f"G2G ~US$ {floor_usd}–{ceil_usd}"
+                short = f"Eld ~US$ {floor_usd}–{ceil_usd}"
 
         mid_note = "mid incluso" if mid_fee == 0 else f"+ {fmt_r(mid_fee)} mid"
         discord_txt = (
             f"{score} ({adj_note}, {estagio_lbl}) • Realista **US$ {realistic_usd}** "
-            f"(faixa US$ {floor_usd}–{ceil_usd} | ~{fmt_r(net_mid)} líq. @ US$ {usd_brl:.2f})\n"
-            f"Custo est.: {fmt_r(cost_total)} ({mid_note}) • Lucro est.: **{('+' if profit_mid >= 0 else '')}{fmt_r(profit_mid)}** "
+            f"(faixa US$ {floor_usd}–{ceil_usd} | ~{fmt_r(net_mid)} Nubank @ US$ {usd_brl:.2f})\n"
+            f"Custo est.: {fmt_r(cost_total)} ({mid_note}) • Lucro Nubank: **{('+' if profit_mid >= 0 else '')}{fmt_r(profit_mid)}** "
             f"(**{('+' if roi_mid >= 0 else '')}{roi_mid}% ROI** | Piso: {('+' if profit_min >= 0 else '')}{fmt_r(profit_min)})"
         )
         return {
@@ -1110,6 +1456,7 @@ def estimate_resale_margin(
             "short": short,
             "combo_tier": combo_tier,
             "discord_txt": discord_txt,
+            **extra_v3,
         }
     return {
         "floor_usd": floor_usd,
@@ -1129,12 +1476,13 @@ def estimate_resale_margin(
         "roi_rank_score": None,
         "price_suspect": False,
         "score": "A combinar",
-        "short": f"G2G ~US$ {floor_usd}–{ceil_usd}",
+        "short": f"Eld ~US$ {floor_usd}–{ceil_usd}",
         "combo_tier": combo_tier,
         "discord_txt": (
             f"Ref. ({adj_note}, {estagio_lbl}): **US$ {realistic_usd}** realista "
-            f"(faixa US$ {floor_usd}–{ceil_usd} | ~{fmt_r(net_mid)} líq. @ US$ {usd_brl:.2f})"
+            f"(faixa US$ {floor_usd}–{ceil_usd} | ~{fmt_r(net_mid)} Nubank @ US$ {usd_brl:.2f})"
         ),
+        **extra_v3,
     }
 
 
@@ -3046,7 +3394,8 @@ def get_account_detail(conn: sqlite3.Connection, anuncio_id: int) -> dict | None
     market = compute_market_detailed(conn)
     ev_info = market["eval_details"].get(aid, {})
     floor_overrides = get_effective_floor_overrides(conn)
-    g2g = estimate_resale_margin(d, fx_rates=fx_rates, floor_overrides=floor_overrides)
+    intl_offers = list_intl_offers_history(conn)
+    g2g = estimate_resale_margin(d, fx_rates=fx_rates, floor_overrides=floor_overrides, intl_offers=intl_offers)
     alert = evaluate_alert(d, is_bargain=bool(ev_info.get("is_bargain")))
 
     hist_rows = conn.execute(
@@ -3255,4 +3604,181 @@ def repair_ld_counts_and_prices_v1(conn: sqlite3.Connection, force: bool = False
         "qtd_fixed": qtd_fixed,
         "archived": archived,
         "prices_restored": prices_restored,
+    }
+
+
+def record_intl_offers_snapshot(
+    conn: sqlite3.Connection,
+    offers: list[dict],
+    plataforma: str = "Eldorado",
+    now_s: str | None = None,
+) -> dict:
+    """Registra foto das ofertas internacionais e rastreia giro real (sumiu_rapido <=7d / encalhada >=14d)."""
+    ts = now_s or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_dt = _parse_dt(ts)
+    if now_dt == datetime.min:
+        now_dt = datetime.now()
+    _, patterns = load_tier_dictionary(conn)
+
+    seen_keys: set[str] = set()
+    inserted = updated = 0
+    for off in offers or []:
+        title = " ".join(str(off.get("title") or "").split())
+        p_usd = to_num(off.get("price_usd"))
+        q = to_int(off.get("qtd_lds"))
+        if not title or not p_usd or p_usd <= 0 or not q or q < 2:
+            continue
+        oid = str(off.get("offer_id") or "").strip()
+        url = str(off.get("url") or "").strip()
+        seller = str(off.get("seller") or "").strip()[:80]
+        srv = str(off.get("servidor") or "Global").strip() or "Global"
+        key_raw = oid or hashlib.md5((url or f"{srv}:{q}:{title[:80]}").encode("utf-8", errors="ignore")).hexdigest()[:16]
+        offer_key = f"{plataforma}:{key_raw}"
+        seen_keys.add(offer_key)
+
+        canon_lds = extract_canonical_lds(title, patterns)
+        t_low = strip_accents(title).lower()
+        has_luci = 1 if (("Lucifer" in canon_lds) or re.search(r"\bluci(?:fer)?\b|light\s*demon", t_low)) else 0
+        sw_raw = extract_swift_from_text(title)
+        sw_b100 = normalize_swift_base100(sw_raw, title)
+        has_collab = 1 if count_original_collabs(title) > 0 else 0
+        ld_q = compute_ld_quality_score(canon_lds, q, title)
+
+        ex = conn.execute(
+            "SELECT first_seen, initial_price_usd, min_price_usd, seen_runs FROM intl_offers_history WHERE offer_key=?",
+            (offer_key,),
+        ).fetchone()
+        if ex:
+            first_dt = _parse_dt(ex["first_seen"] or ts)
+            days_alive = round(max(0.0, (now_dt - first_dt).total_seconds() / 86400.0), 2) if first_dt != datetime.min else 0.0
+            new_status = "encalhada" if days_alive >= 14.0 else "ativa"
+            min_p = min(float(ex["min_price_usd"] or p_usd), float(p_usd))
+            conn.execute(
+                "UPDATE intl_offers_history SET servidor=?, qtd_lds=?, price_usd=?, min_price_usd=?, title=?, url=?, "
+                "seller=?, lds_canonicos=?, tem_lucifer=?, swift_max=?, has_collab_orig=?, ld_quality_score=?, "
+                "last_seen=?, missing_since='', days_alive=?, status=?, seen_runs=? WHERE offer_key=?",
+                (
+                    srv, q, float(p_usd), min_p, title[:200], url[:300], seller,
+                    json.dumps(canon_lds, ensure_ascii=False), has_luci, sw_b100, has_collab, ld_q,
+                    ts, days_alive, new_status, int(ex["seen_runs"] or 1) + 1, offer_key,
+                ),
+            )
+            updated += 1
+        else:
+            conn.execute(
+                "INSERT INTO intl_offers_history (offer_key, plataforma, offer_id, servidor, qtd_lds, price_usd, "
+                "initial_price_usd, min_price_usd, title, url, seller, lds_canonicos, tem_lucifer, swift_max, "
+                "has_collab_orig, ld_quality_score, first_seen, last_seen, missing_since, days_alive, status, seen_runs) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0.0, 'ativa', 1)",
+                (
+                    offer_key, plataforma, oid, srv, q, float(p_usd), float(p_usd), float(p_usd),
+                    title[:200], url[:300], seller, json.dumps(canon_lds, ensure_ascii=False),
+                    has_luci, sw_b100, has_collab, ld_q, ts, ts,
+                ),
+            )
+            inserted += 1
+
+    # Deteccao de giro real (somente em varredura saudavel para nao marcar falso-vendido em falha)
+    min_healthy = 25 if plataforma == "Eldorado" else 15
+    marked_fast = marked_gone = 0
+    if len(seen_keys) >= min_healthy:
+        active_rows = conn.execute(
+            "SELECT offer_key, first_seen FROM intl_offers_history WHERE plataforma=? AND status IN ('ativa', 'encalhada')",
+            (plataforma,),
+        ).fetchall()
+        for r in active_rows:
+            ok = r["offer_key"]
+            if ok in seen_keys:
+                continue
+            first_dt = _parse_dt(r["first_seen"] or ts)
+            days_alive = round(max(0.0, (now_dt - first_dt).total_seconds() / 86400.0), 2) if first_dt != datetime.min else 0.0
+            new_st = "sumiu_rapido" if days_alive <= 7.0 else "sumiu"
+            conn.execute(
+                "UPDATE intl_offers_history SET status=?, missing_since=?, days_alive=? WHERE offer_key=?",
+                (new_st, ts, days_alive, ok),
+            )
+            if new_st == "sumiu_rapido":
+                marked_fast += 1
+            else:
+                marked_gone += 1
+
+    conn.commit()
+    return {
+        "plataforma": plataforma,
+        "seen": len(seen_keys),
+        "inserted": inserted,
+        "updated": updated,
+        "marked_fast": marked_fast,
+        "marked_gone": marked_gone,
+    }
+
+
+def list_intl_offers_history(conn: sqlite3.Connection, max_age_days: int = 45) -> list[dict]:
+    """Retorna ofertas internacionais recentes (ativas, encalhadas e sumidas) com lds_canon parseado."""
+    cutoff_s = (datetime.now() - timedelta(days=max(1, int(max_age_days)))).strftime("%Y-%m-%d %H:%M:%S")
+    rows = conn.execute(
+        "SELECT * FROM intl_offers_history WHERE last_seen >= ? ORDER BY last_seen DESC",
+        (cutoff_s,),
+    ).fetchall()
+    out: list[dict] = []
+    for r in rows:
+        d = dict(r)
+        d["lds_canon"] = _parse_canon_lds(d.get("lds_canonicos"))
+        out.append(d)
+    return out
+
+
+def compute_v3_intelligence_stats(conn: sqlite3.Connection) -> dict:
+    """Estatisticas do motor Intelligence v3: cobertura Eldorado/PA, giro real, spread PA e backtest."""
+    rows = conn.execute("SELECT plataforma, servidor, qtd_lds, price_usd, status FROM intl_offers_history").fetchall()
+    eld_cnt = pa_cnt = fast_cnt = stale_cnt = 0
+    med_by: dict[tuple[str, str, int], list[float]] = {}
+    for r in rows:
+        plat = str(r["plataforma"] or "")
+        st = str(r["status"] or "")
+        if plat == "Eldorado":
+            eld_cnt += 1
+        elif plat == "PlayerAuctions":
+            pa_cnt += 1
+        if st == "sumiu_rapido":
+            fast_cnt += 1
+        elif st == "encalhada":
+            stale_cnt += 1
+        if st in ("ativa", "sumiu_rapido", "sumiu") and r["qtd_lds"] and r["price_usd"]:
+            med_by.setdefault((plat, str(r["servidor"] or "Global"), int(r["qtd_lds"])), []).append(float(r["price_usd"]))
+
+    spreads: list[float] = []
+    for (plat, srv, q), vals in med_by.items():
+        if plat != "PlayerAuctions" or len(vals) < 2:
+            continue
+        eld_vals = med_by.get(("Eldorado", srv, q)) or []
+        if len(eld_vals) < 2:
+            continue
+        m_pa = statistics.median(vals)
+        m_eld = statistics.median(eld_vals)
+        if m_eld > 0:
+            spreads.append(((m_pa - m_eld) / m_eld) * 100.0)
+    pa_spread_pct = round(statistics.median(spreads), 1) if spreads else None
+
+    # Backtest nas vendas reais do Meu Estoque vs avaliacao do price_eval
+    sold_rows = conn.execute(
+        "SELECT m.id, m.qtd_lds, m.preco_venda_usd, e.fair_eld_usd "
+        "FROM meu_estoque m LEFT JOIN inventory_price_eval e ON e.inventory_id = m.id "
+        "WHERE m.status='vendida' AND m.preco_venda_usd IS NOT NULL AND m.preco_venda_usd > 0"
+    ).fetchall()
+    errs = []
+    for sr in sold_rows:
+        if sr["fair_eld_usd"] and float(sr["fair_eld_usd"]) > 0:
+            errs.append(abs(float(sr["fair_eld_usd"]) - float(sr["preco_venda_usd"])) / float(sr["preco_venda_usd"]) * 100.0)
+    avg_err_pct = round(sum(errs) / len(errs), 1) if errs else None
+
+    return {
+        "total_tracked": len(rows),
+        "eldorado_count": eld_cnt,
+        "pa_count": pa_cnt,
+        "fast_sold_count": fast_cnt,
+        "stale_count": stale_cnt,
+        "pa_spread_pct": pa_spread_pct,
+        "sold_backtest_n": len(errs),
+        "avg_error_pct": avg_err_pct,
     }

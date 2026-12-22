@@ -88,6 +88,8 @@ def evaluate_sniper_ping(row: dict, g2g: dict | None, alert: dict) -> tuple[bool
     profit_min = g2g.get("profit_min")
     roi_mid = g2g.get("roi_mid") or 0
     combo_tier = g2g.get("combo_tier")
+    conf_score = int(g2g.get("confidence_score") or 0)
+    conf_level = str(g2g.get("confidence_level") or "baixa")
     luci = bool(row.get("tem_lucifer"))
     qtd = sw_db.to_int(row.get("qtd_lds")) or len(canon_lds)
     qtd_tier_s = sw_db.to_int(row.get("qtd_tier_s")) or 0
@@ -95,17 +97,21 @@ def evaluate_sniper_ping(row: dict, g2g: dict | None, alert: dict) -> tuple[bool
     if profit_mid is None or profit_min is None:
         return False, ""
 
-    # Tier 1: Combo God-Tier com Lúcifer
-    if combo_tier == "mega" and profit_mid >= 500 and roi_mid >= 80:
+    # Tier 1: Combo God-Tier com Lúcifer (permite confiança >= 75)
+    if combo_tier == "mega" and conf_score >= 75 and profit_mid >= 500 and profit_min >= 200 and roi_mid >= 80:
         return True, alert.get("mention") or "@everyone 👑🔥 COMBO GOD-TIER SNIPER!"
+
+    # Demais snipers exigem ALTA CONFIANÇA (compra cega) + piso forte
+    if conf_level != "alta":
+        return False, ""
 
     # Tier 2: Lúcifer 3+ LDs ou Foco 5–8+ LDs Global/EU
     if ((luci and qtd >= 3) or qtd >= 5) and profit_mid >= 600 and roi_mid >= 95 and profit_min >= 250:
-        return True, alert.get("mention") or "@everyone 🎯🔥 SNIPER ALTO LUCRO REAL NO RANGE!"
+        return True, alert.get("mention") or "@everyone 🎯🔥 SNIPER ALTA CONFIANÇA!"
 
     # Tier 3: 4 LDs Global/EU premium com desconto agressivo
-    if qtd == 4 and p_now <= 350 and qtd_tier_s >= 1 and profit_mid >= 550 and roi_mid >= 140:
-        return True, alert.get("mention") or "@everyone 💎🔥 4LD PREMIUM SNIPER NO RANGE!"
+    if qtd == 4 and p_now <= 350 and qtd_tier_s >= 1 and profit_mid >= 550 and profit_min >= 250 and roi_mid >= 140:
+        return True, alert.get("mention") or "@everyone 💎🔥 4LD PREMIUM SNIPER!"
 
     return False, ""
 
@@ -124,10 +130,11 @@ def classify_account(
     row: dict,
     fx_rates: dict[str, float] | None = None,
     floor_overrides: dict[int, tuple[int, int]] | None = None,
+    intl_offers: list[dict] | dict | None = None,
 ) -> tuple[str, int, int, str]:
     """Retorna (ping_mention, embed_color, sort_rank, tier)."""
     alert = sw_db.evaluate_alert(row, is_bargain=bool(row.get("is_bargain")))
-    g2g = sw_db.estimate_resale_margin(row, fx_rates=fx_rates, floor_overrides=floor_overrides)
+    g2g = sw_db.estimate_resale_margin(row, fx_rates=fx_rates, floor_overrides=floor_overrides, intl_offers=intl_offers)
     is_sniper, mention = evaluate_sniper_ping(row, g2g, alert)
     tier = alert["tier"]
     color = TIER_COLORS.get(tier, COLOR_NORMAL)
@@ -150,9 +157,10 @@ def build_embed(
     row: dict,
     fx_rates: dict[str, float] | None = None,
     floor_overrides: dict[int, tuple[int, int]] | None = None,
+    intl_offers: list[dict] | dict | None = None,
 ) -> tuple[dict, str, int]:
     alert = sw_db.evaluate_alert(row, is_bargain=bool(row.get("is_bargain")))
-    g2g = sw_db.estimate_resale_margin(row, fx_rates=fx_rates, floor_overrides=floor_overrides)
+    g2g = sw_db.estimate_resale_margin(row, fx_rates=fx_rates, floor_overrides=floor_overrides, intl_offers=intl_offers)
     is_sniper, mention = evaluate_sniper_ping(row, g2g, alert)
     tier = alert["tier"]
     color = TIER_COLORS.get(tier, COLOR_NORMAL)
@@ -186,7 +194,10 @@ def build_embed(
         pm = g2g["profit_mid"]
         pmin = g2g["profit_min"]
         desc_lines.append(
-            f"💰 **Lucro Est.: {'+' if pm >= 0 else ''}{_fmt_brl(pm)} ({g2g['roi_mid']}% ROI)** • Piso: {'+' if pmin >= 0 else ''}{_fmt_brl(pmin)}"
+            f"💰 **Lucro Nubank: {'+' if pm >= 0 else ''}{_fmt_brl(pm)} ({g2g['roi_mid']}% ROI)** • Piso: {'+' if pmin >= 0 else ''}{_fmt_brl(pmin)}"
+        )
+        desc_lines.append(
+            f"🎯 Confiança: **{str(g2g.get('confidence_level') or 'baixa').upper()} ({g2g.get('confidence_score') or 0}%)** • {g2g.get('comps_count') or 0} comps reais"
         )
     wa_url = _build_whatsapp_quick_link(row)
     if wa_url:
@@ -235,10 +246,11 @@ def build_payloads(
     accounts: list[dict],
     fx_rates: dict[str, float] | None = None,
     floor_overrides: dict[int, tuple[int, int]] | None = None,
+    intl_offers: list[dict] | dict | None = None,
 ) -> list[tuple[dict, list[tuple[int, float | None]]]]:
     decorated = []
     for row in accounts:
-        embed, mention, rank = build_embed(row, fx_rates=fx_rates, floor_overrides=floor_overrides)
+        embed, mention, rank = build_embed(row, fx_rates=fx_rates, floor_overrides=floor_overrides, intl_offers=intl_offers)
         p_num = sw_db.to_num(row.get("preco_brl"))
         decorated.append((rank, p_num if p_num is not None else 999999999, row["id"], p_num, mention, embed))
     decorated.sort(key=lambda x: (x[0], x[1], x[2]))
@@ -307,6 +319,7 @@ def dispatch_pending(
 ) -> dict:
     fx_rates = sw_db.get_fx_rates(conn)
     floor_overrides = sw_db.get_effective_floor_overrides(conn)
+    intl_buckets = sw_db._bucket_intl_offers(sw_db.list_intl_offers_history(conn))
     pending = sw_db.get_pending_discord_accounts(conn, limit=limit)
 
     if sniper_only:
@@ -314,7 +327,7 @@ def dispatch_pending(
         skipped_ids: list[tuple[int, float | None]] = []
         for row in pending:
             alert = sw_db.evaluate_alert(row, is_bargain=bool(row.get("is_bargain")))
-            g2g = sw_db.estimate_resale_margin(row, fx_rates=fx_rates, floor_overrides=floor_overrides)
+            g2g = sw_db.estimate_resale_margin(row, fx_rates=fx_rates, floor_overrides=floor_overrides, intl_offers=intl_buckets)
             is_sniper, _ = evaluate_sniper_ping(row, g2g, alert)
             if is_sniper:
                 sniper_rows.append(row)
@@ -328,7 +341,7 @@ def dispatch_pending(
         target_rows = pending
         skipped_count = 0
 
-    payloads = build_payloads(target_rows, fx_rates=fx_rates, floor_overrides=floor_overrides)
+    payloads = build_payloads(target_rows, fx_rates=fx_rates, floor_overrides=floor_overrides, intl_offers=intl_buckets)
     urgent_count = sum(len(ids) for p, ids in payloads if p["content"])
     silent_count = sum(len(ids) for p, ids in payloads if not p["content"])
 

@@ -51,6 +51,7 @@ export function createOppState() {
     lucifer: false,
     below: false,
     onlyGlobalEu: false,
+    onlyHighConf: false,
     showLatam: false,
     popoverOpen: false,
   };
@@ -85,6 +86,7 @@ function filterAccounts(accounts, st, searchQuery) {
 
     if (st.srv && a.srv_norm !== st.srv) return false;
     if (st.onlyGlobalEu && a.srv_norm !== "Global" && a.srv_norm !== "Europa") return false;
+    if (st.onlyHighConf && a.g2g_confidence_level !== "alta") return false;
     if (st.orig && !(a.origens || "").toLowerCase().includes(st.orig.toLowerCase())) return false;
     if (st.lds) {
       if (st.lds === "5+") { if ((a.qtd_lds ?? -1) < 5) return false; }
@@ -170,9 +172,16 @@ function renderRoiCell(a) {
   if (a.g2g_profit_mid == null) return `<span class="muted">${esc(a.g2g_short || a.vs_mercado || "—")}</span>`;
   const cls = a.g2g_profit_mid >= 250 && (a.g2g_roi_mid ?? 0) >= 40 ? "roi-pos" : a.g2g_profit_mid >= 80 ? "roi-mid" : "muted";
   const sign = a.g2g_profit_mid >= 0 ? "+" : "";
+  const confLvl = a.g2g_confidence_level || "baixa";
+  const confScore = a.g2g_confidence_score ?? 0;
+  const confBadge = confLvl === "alta"
+    ? `<span class="tag tag-profit" style="font-size:10px;padding:1px 6px">Alta ${confScore}%</span>`
+    : confLvl === "media"
+    ? `<span class="tag tag-gold" style="font-size:10px;padding:1px 6px">Média ${confScore}%</span>`
+    : `<span class="tag" style="font-size:10px;padding:1px 6px">Baixa</span>`;
   return `
-    <div class="roi-main num ${cls}">${sign}${fmtBRL(a.g2g_profit_mid)} <span style="font-weight:500">(${a.g2g_roi_mid ?? 0}%)</span></div>
-    <div class="price-sub num">${a.g2g_usd_mid ? `Est. ${fmtUSD(a.g2g_usd_mid)} Eldorado (líq. Nubank)` : ""}${a.pct_vs_p50 != null ? ` • ${a.pct_vs_p50 > 0 ? "+" : ""}${Math.round(a.pct_vs_p50)}% P50` : ""}</div>
+    <div class="roi-main num ${cls}">${sign}${fmtBRL(a.g2g_profit_mid)} <span style="font-weight:500">(${a.g2g_roi_mid ?? 0}%)</span> ${confBadge}</div>
+    <div class="price-sub num">${a.g2g_usd_mid ? `Est. ${fmtUSD(a.g2g_usd_mid)} Eldorado (líq. Nubank)` : ""}${a.g2g_comps_count ? ` • ${a.g2g_comps_count} comps` : ""}${a.pct_vs_p50 != null ? ` • ${a.pct_vs_p50 > 0 ? "+" : ""}${Math.round(a.pct_vs_p50)}% P50` : ""}</div>
   `;
 }
 
@@ -234,6 +243,7 @@ export function renderOpportunities(root, payload, st, searchQuery, handlers) {
       </div>
       <div class="toolbar-group">
         <button class="pill ${st.onlyGlobalEu ? "active" : ""}" id="btn-only-ge" type="button">Só Global/EU</button>
+        <button class="pill ${st.onlyHighConf ? "active" : ""}" id="btn-only-conf" type="button">Alta Confiança</button>
         <button class="pill ${st.rmode === "seen" ? "active" : ""}" data-rmode="seen" type="button">Recentes + Reposts</button>
         <button class="pill ${st.rmode === "added" ? "active" : ""}" data-rmode="added" type="button">Só Inéditas</button>
         <button class="btn btn-sm ${advCount ? "btn-primary" : ""}" id="btn-adv-filters" type="button">${ico("sliders", 14)} Filtros${advCount ? ` (${advCount})` : ""}</button>
@@ -368,6 +378,8 @@ export function renderOpportunities(root, payload, st, searchQuery, handlers) {
   });
   const btnOnlyGe = document.getElementById("btn-only-ge");
   if (btnOnlyGe) btnOnlyGe.onclick = () => { st.onlyGlobalEu = !st.onlyGlobalEu; handlers.rerender(); };
+  const btnOnlyConf = document.getElementById("btn-only-conf");
+  if (btnOnlyConf) btnOnlyConf.onclick = () => { st.onlyHighConf = !st.onlyHighConf; handlers.rerender(); };
   const sortSel = document.getElementById("opp-sort");
   if (sortSel) sortSel.onchange = e => { st.sort = e.target.value; handlers.rerender(); };
 
