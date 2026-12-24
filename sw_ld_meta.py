@@ -184,7 +184,7 @@ def _score_ld(
     taxa_giro_pct: float,
     vendidos_30d: int,
 ) -> float:
-    tier_base = {"S+": 38.0, "S": 30.0, "A": 20.0, "B": 10.0, "C": 4.0}.get(tier_atual.upper(), 12.0)
+    tier_base = {"SSS": 48.0, "SS": 42.0, "S+": 36.0, "S": 28.0, "A": 18.0, "B": 10.0, "C": 4.0}.get(tier_atual.upper(), 10.0)
 
     rta_pts = 12.0
     if rta_wr is not None:
@@ -216,7 +216,7 @@ def _classify_trend(
 ) -> str:
     if (
         (premio_usd is not None and premio_usd >= 35.0 and (taxa_giro_pct >= 35.0 or preco_br_p50 is not None))
-        or (tier_atual in ("S+", "S") and ativos_agora > 0 and premio_usd is not None and premio_usd >= 20.0)
+        or (tier_atual in ("SSS", "SS", "S+", "S") and ativos_agora > 0 and premio_usd is not None and premio_usd >= 20.0)
     ):
         return "💎 Arbitragem BR"
     if valor_score >= 70.0 or (rta_wr is not None and rta_wr >= 51.5 and (rta_pr or 0) >= 3.0):
@@ -233,7 +233,7 @@ def _suggest_tier(
     amostras_eld: int,
     rta_pr: float | None,
 ) -> str:
-    if ld == "Lucifer" or tier_atual == "S+":
+    if ld == "Lucifer" or tier_atual.upper() in ("SSS", "SS", "S+"):
         return ""
     t = tier_atual.upper()
     pr = float(rta_pr or 0.0)
@@ -244,7 +244,7 @@ def _suggest_tier(
     if t == "C" and valor_score >= 55.0:
         return "B"
     # Queridinhos da comunidade nunca sofrem downgrade automatico abaixo de S
-    if ld in sw_db.FAN_FAVORITE_LDS and t == "S":
+    if ld in sw_db.FAN_FAVORITE_LDS and t in ("SSS", "SS", "S+", "S"):
         return ""
     if t == "S" and valor_score <= 42.0 and amostras_eld >= 5:
         return "A"

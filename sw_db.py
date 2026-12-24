@@ -22,78 +22,80 @@ PLATFORM_FEES: dict[str, float] = {
 }
 WITHDRAW_SPREAD_FACTOR = 0.97
 
-TIER_WEIGHT = {"S+": 100, "S": 50, "A": 25, "B": 10, "C": 5}
-TIER_RANK = {"S+": 4, "S": 3, "A": 2, "B": 1, "C": 0}
+TIER_WEIGHT = {"SSS": 150, "SS": 120, "S+": 90, "S": 55, "A": 28, "B": 12, "C": 5}
+TIER_RANK = {"SSS": 6, "SS": 5, "S+": 4, "S": 3, "A": 2, "B": 1, "C": 0}
 
 DEFAULT_TIERS: list[tuple[str, str, str]] = [
-    ("Lucifer", "S+", "lucifer,lúcifer,luci,light demon,demon light,demônio de luz,demonio de luz,demon de luz"),
-    ("Giana", "S", "giana"),
-    ("Ragdoll", "S", "ragdoll,ragdol"),
-    ("Nephthys", "S", "nephthys,nephtys,nepth,nepht,neph"),
-    ("Lora", "S", "lora"),
-    ("Tian Lang", "S", "tian lang,tianlang"),
+    ("Lucifer", "SSS", "lucifer,lúcifer,luci,light demon,demon light,demônio de luz,demonio de luz,demon de luz"),
+    ("Nephthys", "SS", "nephthys,nephtys,nepth,nepht,neph"),
+    ("Maximillian", "SS", "maximillian,maximilian,maxmillian,maxi,maxxi"),
+    ("Asima", "SS", "asima,ásima"),
+    ("Giana", "S+", "giana"),
+    ("Ragdoll", "S+", "ragdoll,ragdol"),
+    ("Lora", "S+", "lora"),
+    ("Tian Lang", "S+", "tian lang,tianlang"),
+    ("Zerath", "S+", "zerath"),
+    ("Wedjat", "S+", "wedjat,wedjet"),
+    ("Han", "S+", "han"),
     ("Yeonhong", "S", "yeonhong,yehong"),
-    ("Zerath", "S", "zerath"),
-    ("Maximillian", "S", "maximillian,maximilian,maxmillian,maxi,maxxi"),
     ("Kovarci", "S", "kovarci"),
     ("Velaska", "S", "velaska,valeska"),
     ("Veronica", "S", "veronica,verônica"),
     ("Giselle", "S", "giselle"),
     ("Dark Stark", "S", "dark stark,stark dark,stark dark collab"),
-    ("Valantis", "S", "valantis"),
-    ("Ongyouki", "S", "ongyouki"),
-    ("Asima", "S", "asima,ásima"),
     ("Talisman", "S", "talisman,talisma,talismã"),
-    ("Narsha", "S", "narsha,nasha"),
     ("Nicki", "S", "nicki,nicky"),
-    ("Wedjat", "S", "wedjat,wedjet"),
     ("Julianne", "S", "julianne,juliane,juliene"),
-    ("Han", "S", "han"),
-    ("Zeratu", "S", "zeratu,zaratu"),
-    ("Shun", "S", "shun"),
     ("Sylvia", "S", "sylvia,silvia"),
-    ("Kiki", "S", "kiki"),
+    ("Trinity", "S", "trinity"),
+    ("N1X", "S", "n1x,n1x h.d,hacker dark"),
+    ("Frieren Dark", "S", "frieren dark"),
+    ("Frieren Light", "S", "frieren light,frieren de luz,frieren collab"),
+    ("Gandalf Light", "S", "gandalf light,light gandalf,gandalf luz"),
+    ("Gandalf Dark", "S", "gandalf dark,dark gandalf"),
+    ("Valantis", "A", "valantis"),
+    ("Ongyouki", "A", "ongyouki"),
+    ("Narsha", "A", "narsha,nasha"),
+    ("Zeratu", "A", "zeratu,zaratu"),
+    ("Shun", "A", "shun"),
+    ("Kiki", "A", "kiki"),
     ("Mi Ying", "A", "mi ying,panda dark,dark panda"),
     ("Beelzebub", "A", "beelzebub,belzebu,belzebub"),
-    ("Isis", "A", "isis"),
     ("Akroma", "A", "akroma"),
     ("Eleanor", "A", "eleanor"),
     ("Cadiz", "A", "cadiz"),
     ("Oberon", "A", "oberon"),
-    ("Trinity", "A", "trinity"),
     ("Vancliffe", "A", "vancliffe"),
-    ("Eludia", "A", "eludia"),
     ("Douman", "A", "douman"),
     ("Daniel", "A", "daniel"),
-    ("Groa", "A", "groa"),
-    ("N1X", "A", "n1x,n1x h.d,hacker dark"),
-    ("Ritsu", "A", "ritsu"),
     ("Seimei", "A", "seimei"),
     ("Pater", "A", "pater"),
     ("Gojo Dark", "A", "gojo dark,gojo dark (versão sw)"),
     ("Gojo Light", "A", "gojo light,gojo light sw"),
-    ("Frieren Dark", "A", "frieren dark"),
-    ("Frieren Light", "A", "frieren light,frieren de luz,frieren collab"),
     ("Tanjiro Light", "A", "tanjiro light,tangiro ligth,tangiro light,tanjiro light collab"),
-    ("Dark Aragorn", "A", "dark aragorn,dark aragorn collab"),
     ("Craig", "A", "craig"),
-    ("Nyx", "A", "nyx"),
-    ("Laima", "A", "laima"),
     ("Woonsa", "A", "woonsa"),
-    ("Celia", "A", "celia,célia"),
     ("Shan", "A", "shan"),
-    ("Geldnir", "A", "geldnir"),
-    ("Hanwul", "A", "hanwul"),
     ("Nigong", "A", "nigong"),
-    ("Manannan", "A", "manannan,mannanan"),
-    ("Thebae", "A", "thebae"),
-    ("Shazam", "A", "shazam"),
-    ("Jessica", "A", "jessica,jéssica"),
-    ("Dyeus", "A", "dyeus"),
     ("Destiny", "A", "destiny"),
-    ("Jagger", "A", "jagger"),
-    ("Sigrid", "A", "sigrid"),
-    ("Light Painter", "A", "light painter"),
+    ("Isis", "C", "isis"),
+    ("Celia", "C", "celia,célia"),
+    ("Hanwul", "C", "hanwul"),
+    ("Manannan", "C", "manannan,mannanan"),
+    ("Thebae", "C", "thebae"),
+    ("Shazam", "C", "shazam"),
+    ("Ritsu", "C", "ritsu"),
+    ("Eludia", "B", "eludia"),
+    ("Groa", "B", "groa"),
+    ("Dark Aragorn", "B", "dark aragorn,dark aragorn collab"),
+    ("Nyx", "B", "nyx"),
+    ("Laima", "B", "laima"),
+    ("Geldnir", "B", "geldnir"),
+    ("Jessica", "B", "jessica,jéssica"),
+    ("Dyeus", "B", "dyeus"),
+    ("Jagger", "B", "jagger"),
+    ("Sigrid", "B", "sigrid"),
+    ("Light Painter", "B", "light painter"),
 ]
 
 ALBUM_RE = re.compile(r"https?://(?:(?:www\.)?imgur\.com/(?:a|gallery)/[A-Za-z0-9_-]+|photos\.app\.goo\.gl/[A-Za-z0-9_-]+)", re.I)
@@ -419,12 +421,12 @@ def extract_canonical_lds(lds_texto: str, patterns: list[tuple[re.Pattern, str]]
 
 
 def evaluate_lds_meta(canon_lds: list[str], lds_texto: str, qtd_lds: int | None, tier_map: dict[str, str]) -> tuple[str, int, bool]:
-    best_rank = 0
+    best_rank = -1
     tier_max = ""
     qtd_tier_s = 0
     for ld in canon_lds:
         t = tier_map.get(ld, "B")
-        if t in ("S+", "S"):
+        if t in ("SSS", "SS", "S+", "S"):
             qtd_tier_s += 1
         if TIER_RANK.get(t, 0) > best_rank:
             best_rank = TIER_RANK[t]
@@ -898,67 +900,110 @@ def estimate_mid_fee_brl(price_brl: float, mid_incluso: bool) -> int:
     return max(15, round(price_brl * 0.10))
 
 
-GOD_TIER_LUCIFER_MEGA = {
-    "Nephthys", "Zerath", "Maximillian", "Ragdoll", "Lora", "Tian Lang", "Giana",
+LUCIFER_SS_PARTNERS = {"Nephthys", "Maximillian", "Asima"}
+LUCIFER_SPLUS_PARTNERS = {"Zerath", "Ragdoll", "Giana", "Lora", "Tian Lang", "Han", "Wedjat"}
+LUCIFER_S_PARTNERS = {
+    "Veronica", "Nicki", "Yeonhong", "Julianne", "Kovarci", "Giselle",
+    "Talisman", "Sylvia", "Pontos", "Wolyung", "51LV3R", "Trinity",
+    "N1X", "Velaska", "Dark Stark", "Frieren Dark", "Frieren Light",
+    "Gandalf Light", "Gandalf Dark", "Kassandra Dark",
 }
-GOD_TIER_LUCIFER_HIGH = {
-    "Nicki", "Veronica", "Asima", "Yeonhong", "Kovarci", "Velaska",
-    "Giselle", "Dark Stark", "Valantis", "Talisman", "Narsha", "Wedjat",
-}
+GOD_TIER_LUCIFER_MEGA = LUCIFER_SS_PARTNERS | LUCIFER_SPLUS_PARTNERS
+GOD_TIER_LUCIFER_HIGH = LUCIFER_S_PARTNERS
 LUCIFER_FLOOR_USD: dict[int, tuple[int, int]] = {
-    3: (95, 175),
-    4: (165, 290),
-    5: (270, 420),
-    6: (360, 540),
-    7: (440, 650),
-    8: (540, 780),
+    2: (110, 145),
+    3: (165, 215),
+    4: (220, 285),
+    5: (290, 370),
+    6: (365, 460),
+    7: (435, 540),
+    8: (510, 630),
 }
 LUCIFER_COMBO_FLOOR_USD: dict[str, dict[int, tuple[int, int]]] = {
-    "mega": {2: (180, 320), 3: (240, 390), 4: (300, 460), 5: (350, 520)},
-    "high": {2: (90, 145), 3: (130, 210), 4: (180, 280)},
+    "ss": {2: (255, 325), 3: (325, 405), 4: (375, 470), 5: (430, 540)},
+    "splus": {2: (210, 275), 3: (265, 345), 4: (325, 415), 5: (380, 480)},
+    "s": {2: (155, 205), 3: (215, 275), 4: (275, 350), 5: (335, 425)},
+    "solo": LUCIFER_FLOOR_USD,
+    # Compatibilidade com codigo legado
+    "mega": {2: (255, 325), 3: (325, 405), 4: (375, 470), 5: (430, 540)},
+    "high": {2: (155, 205), 3: (215, 275), 4: (275, 350), 5: (335, 425)},
+}
+LUCIFER_ADDITIVE_PREMIUM: dict[str, int] = {
+    "ss": 160,
+    "splus": 135,
+    "s": 115,
+    "solo": 95,
 }
 _COMBO_TEXT_ALIASES: list[tuple[re.Pattern, str]] = [
     (re.compile(r"\bnephth?ys\b|\bneph\b"), "Nephthys"),
+    (re.compile(r"\bmaximill?ian\b|\bmaxmillian\b"), "Maximillian"),
+    (re.compile(r"\basima\b"), "Asima"),
     (re.compile(r"\bzerath\b"), "Zerath"),
-    (re.compile(r"\bmaximill?ian\b"), "Maximillian"),
     (re.compile(r"\bragdoll?\b"), "Ragdoll"),
     (re.compile(r"\blora\b"), "Lora"),
     (re.compile(r"\btian\s*lang\b"), "Tian Lang"),
     (re.compile(r"\bgiana\b"), "Giana"),
+    (re.compile(r"\bhan\b"), "Han"),
+    (re.compile(r"\bwedj[ae]t\b"), "Wedjat"),
     (re.compile(r"\bnick[iy]\b"), "Nicki"),
     (re.compile(r"\bveronica\b"), "Veronica"),
-    (re.compile(r"\basima\b"), "Asima"),
     (re.compile(r"\byeonhong\b"), "Yeonhong"),
+    (re.compile(r"\bjuliann?e\b"), "Julianne"),
     (re.compile(r"\bkovarci\b"), "Kovarci"),
-    (re.compile(r"\bvelaska\b|\bvaleska\b"), "Velaska"),
     (re.compile(r"\bgiselle\b"), "Giselle"),
-    (re.compile(r"\bdark\s*stark\b|\bstark\s*dark\b"), "Dark Stark"),
-    (re.compile(r"\bvalantis\b"), "Valantis"),
     (re.compile(r"\btalism[aã]n?\b"), "Talisman"),
-    (re.compile(r"\bnarsha\b"), "Narsha"),
-    (re.compile(r"\bwedjat\b"), "Wedjat"),
+    (re.compile(r"\bsylvia\b"), "Sylvia"),
+    (re.compile(r"\bwoll?yung\b"), "Wolyung"),
+    (re.compile(r"\b51lv3r\b|\bs1lv3r\b"), "51LV3R"),
+    (re.compile(r"\btrinity\b"), "Trinity"),
+    (re.compile(r"\bn1x\b"), "N1X"),
+    (re.compile(r"\bvelaska\b|\bvaleska\b"), "Velaska"),
+    (re.compile(r"\bdark\s*stark\b|\bstark\s*dark\b"), "Dark Stark"),
+    (re.compile(r"\bfrieren\s*dark\b|\bdark\s*frieren\b"), "Frieren Dark"),
+    (re.compile(r"\bfrieren\s*light\b|\blight\s*frieren\b"), "Frieren Light"),
+    (re.compile(r"\bgandalf\s*light\b|\blight\s*gandalf\b"), "Gandalf Light"),
+    (re.compile(r"\bgandalf\s*dark\b|\bdark\s*gandalf\b"), "Gandalf Dark"),
 ]
 
 
-def detect_lucifer_combo(row: dict) -> tuple[str, list[str]]:
-    """Identifica combos God-Tier com Lúcifer ('mega', 'high' ou '') e lista os parceiros encontrados."""
+def _extract_lucifer_partners(row: dict) -> tuple[bool, set[str]]:
     canon = set(_parse_canon_lds(row.get("lds_canonicos")))
     txt_norm = strip_accents(str(row.get("lds_texto") or "")).lower()
-    has_luci = bool(row.get("tem_lucifer")) or ("Lucifer" in canon) or bool(re.search(r"\bluci(?:fer)?\b", txt_norm))
+    has_luci = bool(row.get("tem_lucifer")) or ("Lucifer" in canon) or bool(re.search(r"\bluci(?:fer)?\b|light\s*demon", txt_norm))
     if not has_luci:
-        return "", []
-
+        return False, set()
     found = set(canon)
     for pat, cname in _COMBO_TEXT_ALIASES:
         if pat.search(txt_norm):
             found.add(cname)
+    found.discard("Lucifer")
+    return True, found
 
-    mega_hits = sorted(found & GOD_TIER_LUCIFER_MEGA)
-    if mega_hits:
-        return "mega", mega_hits
-    high_hits = sorted(found & GOD_TIER_LUCIFER_HIGH)
-    if high_hits:
-        return "high", high_hits
+
+def detect_lucifer_combo_v4(row: dict) -> tuple[str, list[str]]:
+    """Classifica combo com Lúcifer em 'ss', 'splus', 's', 'solo' (ou '' sem Lúcifer)."""
+    has_luci, found = _extract_lucifer_partners(row)
+    if not has_luci:
+        return "", []
+    ss_hits = sorted(found & LUCIFER_SS_PARTNERS)
+    if ss_hits:
+        return "ss", ss_hits
+    splus_hits = sorted(found & LUCIFER_SPLUS_PARTNERS)
+    if splus_hits:
+        return "splus", splus_hits
+    s_hits = sorted(found & LUCIFER_S_PARTNERS)
+    if s_hits:
+        return "s", s_hits
+    return "solo", []
+
+
+def detect_lucifer_combo(row: dict) -> tuple[str, list[str]]:
+    """Identifica combos God-Tier com Lúcifer ('mega', 'high' ou '') mantendo compatibilidade com alertas."""
+    c_v4, partners = detect_lucifer_combo_v4(row)
+    if c_v4 in ("ss", "splus"):
+        return "mega", partners
+    if c_v4 == "s":
+        return "high", partners
     return "", []
 
 
@@ -998,22 +1043,64 @@ FAN_FAVORITE_LDS: set[str] = {
     "Giana", "Lora", "Asima", "Tian Lang", "Han", "Wedjat",
 }
 
+TIER_DEFAULT_WEIGHT: dict[str, float] = {
+    "SSS": 3.50,
+    "SS": 2.80,
+    "S+": 2.35,
+    "S": 1.85,
+    "A": 1.25,
+    "B": 0.75,
+    "C": 0.45,
+}
+_JSON_TIER_MAP_CACHE: dict[str, str] | None = None
+
+
+def _get_json_tier_map() -> dict[str, str]:
+    global _JSON_TIER_MAP_CACHE
+    if _JSON_TIER_MAP_CACHE is not None:
+        return _JSON_TIER_MAP_CACHE
+    out: dict[str, str] = {}
+    p = Path(__file__).resolve().parent / "tiers_ld.json"
+    if p.exists():
+        try:
+            data = json.loads(p.read_text(encoding="utf-8-sig"))
+            if isinstance(data, list):
+                for x in data:
+                    if isinstance(x, dict) and x.get("ld"):
+                        out[str(x["ld"])] = str(x.get("tier") or "B").upper()
+        except Exception:
+            pass
+    for ld_n, tier_n, _ in DEFAULT_TIERS:
+        out.setdefault(ld_n, tier_n)
+    _JSON_TIER_MAP_CACHE = out
+    return out
+
+
 LD_MARKET_WEIGHT: dict[str, float] = {
-    "Lucifer": 3.20, "Zerath": 2.60, "Nephthys": 2.60, "Maximillian": 2.50,
-    "Ragdoll": 2.40, "Giana": 2.40, "Lora": 2.30, "Asima": 2.20, "Tian Lang": 2.20,
-    "Han": 2.10, "Wedjat": 2.10, "Veronica": 2.00, "Nicki": 2.00, "Yeonhong": 2.00,
-    "Julianne": 2.00, "Kovarci": 1.90, "Giselle": 1.90, "Talisman": 1.90,
-    "Velaska": 1.80, "Sylvia": 1.80, "N1X": 1.80, "Dark Stark": 1.80,
-    "Frieren Dark": 1.70, "Frieren Light": 1.70, "Gandalf Light": 1.70,
-    "Gandalf Dark": 1.60, "Pontos": 1.60, "Wolyung": 1.60, "51LV3R": 1.60,
-    "Trinity": 1.50, "Narsha": 1.50, "Valantis": 1.50, "Kiki": 1.50,
-    "Shun": 1.50, "Ongyouki": 1.50, "Pater": 1.40, "Berghild": 1.40,
-    "Beelzebub": 1.40, "Oberon": 1.40, "Gojo Light": 1.40, "Cadiz": 1.30,
-    "Akroma": 1.30, "Eleanor": 1.30, "Douman": 1.30, "Gojo Dark": 1.30,
-    "Tanjiro Light": 1.30, "Elenoa": 1.10, "Daniel": 1.00, "Vancliffe": 0.95,
-    "Destiny": 0.95, "Jaara": 0.75, "Lydia": 0.70, "Christine": 0.70,
-    "Ella": 0.65, "Maya": 0.65, "Ariana": 0.65, "Hanwul": 0.60,
-    "Valdemar": 0.55, "Rahul": 0.35,
+    "Lucifer": 3.50,
+    "Nephthys": 2.80, "Maximillian": 2.80, "Asima": 2.80,
+    "Zerath": 2.35, "Ragdoll": 2.35, "Giana": 2.35, "Lora": 2.35,
+    "Tian Lang": 2.35, "Han": 2.35, "Wedjat": 2.35,
+    "Veronica": 1.90, "Nicki": 1.90, "Yeonhong": 1.90, "Julianne": 1.90,
+    "Kovarci": 1.85, "Giselle": 1.85, "Talisman": 1.85, "Sylvia": 1.85,
+    "Pontos": 1.80, "Wolyung": 1.80, "51LV3R": 1.80, "Trinity": 1.80,
+    "N1X": 1.80, "Velaska": 1.80, "Dark Stark": 1.80,
+    "Frieren Dark": 1.80, "Frieren Light": 1.80, "Gandalf Light": 1.80,
+    "Gandalf Dark": 1.70, "Kassandra Dark": 1.70,
+    "Artamiel": 1.30, "Beelzebub": 1.30, "Oberon": 1.30, "Pater": 1.30,
+    "Berghild": 1.30, "Narsha": 1.30, "Valantis": 1.30, "Kiki": 1.25,
+    "Shun": 1.25, "Ongyouki": 1.25, "Akroma": 1.25, "Cadiz": 1.25,
+    "Eleanor": 1.25, "Douman": 1.25, "Shan": 1.25, "Seimei": 1.25,
+    "Craig": 1.25, "Audrey": 1.20, "Kiara": 1.20, "Herteit": 1.20,
+    "Mi Ying": 1.20, "Woonsa": 1.20, "Zeratu": 1.20, "Nigong": 1.15,
+    "Elenoa": 1.15, "Daniel": 1.10, "Vancliffe": 1.05, "Destiny": 1.05,
+    "Gojo Light": 1.25, "Gojo Dark": 1.20, "Tanjiro Light": 1.20,
+    "Rahul": 0.35, "Hanwul": 0.45, "Valdemar": 0.45, "Rick": 0.45,
+    "Maya": 0.45, "Ariana": 0.45, "Ella": 0.45, "Jaara": 0.50,
+    "Lydia": 0.50, "Christine": 0.45, "Dorothy": 0.45, "Thebae": 0.45,
+    "Shazam": 0.50, "Celia": 0.50, "Gurkha": 0.45, "Salah": 0.45,
+    "Ritsu": 0.45, "Son Zhang Lao": 0.45, "Manannan": 0.50,
+    "Isis": 0.55, "Fermion": 0.50, "Benedict": 0.45, "Elena": 0.45,
 }
 LD_SPEED_LEAD_BONUS: dict[str, float] = {
     "51LV3R": 0.45, "Trinity": 0.40, "Nephthys": 0.35, "Wedjat": 0.35,
@@ -1076,27 +1163,31 @@ def count_original_collabs(text: str) -> int:
 
 
 def compute_ld_quality_score(canon_lds: list[str], qtd_lds: int | None, text: str = "") -> float:
-    """Score medio ponderado de TODOS os LDs da conta (LDs > Runas, speed lead e collab original)."""
+    """Score medio ponderado de TODOS os LDs da conta (tiers SSS->C, speed lead e collab original)."""
     q = max(1, int(qtd_lds)) if qtd_lds and qtd_lds > 0 else max(1, len(canon_lds or []))
     low = strip_accents(str(text or "")).lower()
     if not canon_lds:
         if "lucifer" in low or "light demon" in low:
-            return round(3.2 / max(1, q) + 0.85 * max(0, q - 1) / max(1, q), 3)
-        return 0.78
+            return round(3.50 / max(1, q) + 0.55 * max(0, q - 1) / max(1, q), 3)
+        return 0.55
 
+    tmap = _get_json_tier_map()
     used_slots = 0
     total = 0.0
     for ld in canon_lds[:q]:
-        total += LD_MARKET_WEIGHT.get(ld, 0.85) + LD_SPEED_LEAD_BONUS.get(ld, 0.0)
+        w = LD_MARKET_WEIGHT.get(ld)
+        if w is None:
+            w = TIER_DEFAULT_WEIGHT.get(tmap.get(ld, "B"), 0.75)
+        total += w + LD_SPEED_LEAD_BONUS.get(ld, 0.0)
         used_slots += 1
     if "kassandra" in low and not _SW_VERSION_RE.search(low) and "dark kassandra" in low:
         total += 0.30
-    # Slots nao nomeados recebem peso conservador (0.85)
+    # Slots nao nomeados ("ver album") recebem peso conservador (0.55)
     rem = max(0, q - used_slots)
-    total += rem * 0.85
+    total += rem * 0.55
 
     collab_orig = count_original_collabs(text)
-    total += 0.55 * min(2, collab_orig)
+    total += 0.45 * min(2, collab_orig)
     return round(total / float(q), 3)
 
 
@@ -1134,13 +1225,104 @@ _TURNOVER_WEIGHT = {
 }
 
 
+def compute_ld_quantity_floor(
+    intl_offers_or_buckets: list[dict] | dict | None,
+    srv: str,
+    qtd: int | None,
+    has_lucifer: bool = False,
+) -> dict:
+    """Calcula menor preco real (piso anti-inflacao) por (servidor, qtd_lds, has_lucifer)."""
+    empty = {
+        "min_real_usd": None,
+        "fast_p20_usd": None,
+        "patient_p35_usd": None,
+        "cheapest_links": [],
+        "sample_count": 0,
+    }
+    if not intl_offers_or_buckets or not qtd or qtd < 2:
+        return empty
+    ns = norm_server(srv or "")
+    srv_target = ns if ns in ("global", "europa", "asia") else "global"
+    target_luci = bool(has_lucifer)
+
+    def _gather(deltas: tuple[int, ...]) -> list[tuple[float, float, dict]]:
+        if isinstance(intl_offers_or_buckets, dict):
+            raw_list: list[dict] = []
+            for dq in deltas:
+                raw_list.extend(intl_offers_or_buckets.get((srv_target, qtd + dq)) or [])
+        else:
+            raw_list = [
+                o for o in intl_offers_or_buckets
+                if (norm_server(str(o.get("servidor") or "Global")) or "global") == srv_target
+                and o.get("qtd_lds") is not None
+                and (int(o["qtd_lds"]) - qtd) in deltas
+            ]
+        out: list[tuple[float, float, dict]] = []
+        for off in raw_list:
+            off_q = to_int(off.get("qtd_lds"))
+            off_p = to_num(off.get("price_usd"))
+            if not off_q or not off_p or off_p <= 0:
+                continue
+            if bool(off.get("tem_lucifer")) != target_luci:
+                continue
+            plat = str(off.get("plataforma") or "Eldorado")
+            plat_eq = 0.90 if plat == "PlayerAuctions" else 1.0
+            scaled_usd = float(off_p) * ((qtd / float(off_q)) ** 0.85 if off_q != qtd else 1.0) * plat_eq
+            st = str(off.get("status") or "ativa")
+            w = _TURNOVER_WEIGHT.get(st, 1.0) * (1.2 if off_q == qtd else 0.7)
+            out.append((round(scaled_usd, 2), round(w, 3), {
+                "plataforma": plat,
+                "servidor": off.get("servidor") or "Global",
+                "qtd_lds": off_q,
+                "price_usd": round(float(off_p), 2),
+                "eld_eq_usd": round(scaled_usd, 2),
+                "status": st,
+                "days_alive": round(float(off.get("days_alive") or 0.0), 1),
+                "title": str(off.get("title") or "")[:130],
+                "url": str(off.get("url") or ""),
+                "seller": str(off.get("seller") or ""),
+            }))
+        return out
+
+    items = _gather((0,))
+    if len(items) < 3:
+        items = _gather((-1, 0, 1))
+    if not items:
+        return empty
+
+    items.sort(key=lambda x: x[0])
+    # Descarta outliers extremos de queima/isca (< 50% do 3o menor preco)
+    if len(items) >= 4:
+        ref_3rd = items[2][0]
+        filtered = [x for x in items if x[0] >= 0.50 * ref_3rd]
+        if len(filtered) >= 2:
+            items = filtered
+
+    prices = [x[0] for x in items]
+    top_n = prices[:3] if len(prices) >= 3 else prices[:1]
+    min_real = round(sum(top_n) / float(len(top_n)), 1)
+    w_pairs = [(x[0], x[1]) for x in items]
+    fast_p20 = round(_weighted_quantile(w_pairs, 0.20), 1)
+    patient_p35 = round(_weighted_quantile(w_pairs, 0.35), 1)
+    return {
+        "min_real_usd": min_real,
+        "fast_p20_usd": fast_p20,
+        "patient_p35_usd": patient_p35,
+        "cheapest_links": [x[2] for x in items[:3]],
+        "sample_count": len(items),
+    }
+
+
 def match_intl_comps(
     row: dict,
     intl_offers_or_buckets: list[dict] | dict | None,
     max_comps: int = 12,
 ) -> dict:
-    """Seleciona concorrentes reais (Eldorado + PA) ponderados por giro e calcula percentis Eldorado-eq."""
-    empty = {"comps": [], "eld_p25": None, "eld_p50": None, "eld_p75": None, "raw_count": 0, "effective_n": 0}
+    """Seleciona concorrentes reais (Eldorado + PA) competitivos e calcula percentis de giro rapido (P15/P20/P35)."""
+    empty = {
+        "comps": [], "eld_p15": None, "eld_p20": None, "eld_p25": None,
+        "eld_p35": None, "eld_p50": None, "eld_p75": None, "raw_count": 0, "effective_n": 0,
+    }
     if not intl_offers_or_buckets:
         return empty
     qtd = to_int(row.get("qtd_lds"))
@@ -1174,18 +1356,19 @@ def match_intl_comps(
         off_p = to_num(off.get("price_usd"))
         if not off_q or not off_p or off_p <= 0:
             continue
+        # Separa estritamente contas COM vs SEM Lucifer em qualquer qtd de LDs
         off_luci = bool(off.get("tem_lucifer"))
-        if has_luci != off_luci and qtd <= 5:
+        if has_luci != off_luci:
             continue
         off_canons = set(off.get("lds_canon") or _parse_canon_lds(off.get("lds_canonicos")))
         overlap = len((canon_set & off_canons) - {"Lucifer"})
-        sim = 50.0 if off_q == qtd else 22.0
+        sim = 62.0 if off_q == qtd else 20.0
         if has_luci and off_luci:
             sim += 30.0
-        sim += 22.0 * min(overlap, 3)
-        off_ld_q = float(off.get("ld_quality_score") or 0.85)
+        sim += 18.0 * min(overlap, 3)
+        off_ld_q = float(off.get("ld_quality_score") or 0.70)
         q_diff = abs(off_ld_q - row_ld_q)
-        sim += max(-15.0, 18.0 - q_diff * 25.0)
+        sim += max(-18.0, 22.0 - q_diff * 28.0)
         if sim < 28.0:
             continue
 
@@ -1195,7 +1378,7 @@ def match_intl_comps(
         scaled_usd = float(off_p) * ((qtd / float(off_q)) ** 0.85 if off_q != qtd else 1.0) * plat_eq
         st = str(off.get("status") or "ativa")
         t_w = _TURNOVER_WEIGHT.get(st, 1.0)
-        weight = t_w * (1.2 if off_q == qtd else 0.7) * (1.0 + 0.25 * min(overlap, 2))
+        weight = t_w * (1.3 if off_q == qtd else 0.65) * (1.0 + 0.20 * min(overlap, 2))
         scored.append((sim, round(scaled_usd, 2), round(weight, 3), {
             "plataforma": plat,
             "servidor": off.get("servidor") or "Global",
@@ -1214,24 +1397,35 @@ def match_intl_comps(
     if not scored:
         return empty
 
-    scored.sort(key=lambda x: (-x[0], x[1]))
-    top = scored[:max_comps]
-    # Remove outliers extremos de queima (<0.65x) e encalhe (>2.2x) quando ha amostra >= 4
+    # Prioriza mesma faixa de qtd, qualidade similar e PREÇO COMPETITIVO (evita viés de vitrine cara encalhada)
+    same_q_pool = [x for x in scored if x[3]["qtd_lds"] == qtd]
+    pool = same_q_pool if len(same_q_pool) >= max(4, min(8, len(scored))) else scored
+    pool.sort(key=lambda x: (-round(x[0] / 12.0), x[1]))
+    top = pool[:max_comps]
+
+    # Remove outliers extremos de queima (<0.60x) e encalhe (>1.85x) quando ha amostra >= 4
     w_pairs = [(x[1], x[2]) for x in top]
     if len(top) >= 4:
         med0 = _weighted_quantile(w_pairs, 0.50)
-        filtered = [x for x in top if (0.65 * med0) <= x[1] <= (2.20 * med0)]
+        filtered = [x for x in top if (0.60 * med0) <= x[1] <= (1.85 * med0)]
         if len(filtered) >= 2:
             top = filtered
             w_pairs = [(x[1], x[2]) for x in top]
 
+    top_sorted_price = sorted(top, key=lambda x: x[1])
+    eld_p15 = round(_weighted_quantile(w_pairs, 0.15), 1)
+    eld_p20 = round(_weighted_quantile(w_pairs, 0.20), 1)
     eld_p25 = round(_weighted_quantile(w_pairs, 0.25), 1)
+    eld_p35 = round(_weighted_quantile(w_pairs, 0.35), 1)
     eld_p50 = round(_weighted_quantile(w_pairs, 0.50), 1)
     eld_p75 = round(_weighted_quantile(w_pairs, 0.75), 1)
-    top_comps = [x[3] for x in top[:5]]
+    top_comps = [x[3] for x in top_sorted_price[:5]]
     return {
         "comps": top_comps,
+        "eld_p15": eld_p15,
+        "eld_p20": eld_p20,
         "eld_p25": eld_p25,
+        "eld_p35": eld_p35,
         "eld_p50": eld_p50,
         "eld_p75": eld_p75,
         "raw_count": len(scored),
@@ -1245,46 +1439,25 @@ def estimate_resale_margin(
     floor_overrides: dict[int, tuple[int, int]] | None = None,
     intl_offers: list[dict] | dict | None = None,
 ) -> dict | None:
-    """Estima piso/realista/teto Eldorado (líquido real Nubank) com Matriz LD v3, Swift 0.25x e comps reais."""
+    """Estima giro realista Eldorado (líquido real Nubank): v4 anti-inflação + motor dedicado Lúcifer + tiers SSS->C."""
     qtd = to_int(row.get("qtd_lds"))
-    luci = bool(row.get("tem_lucifer"))
+    canon_lds_list = _parse_canon_lds(row.get("lds_canonicos"))
+    lds_raw_txt = str(row.get("lds_texto") or "")
+    pvp_raw_txt = str(row.get("pvp_extras") or "")
+    runas_raw_txt = str(row.get("runas_speed") or "")
+    full_txt = f"{lds_raw_txt} {runas_raw_txt} {pvp_raw_txt}".strip()
+    full_low = strip_accents(full_txt).lower()
+    luci = bool(row.get("tem_lucifer")) or ("Lucifer" in canon_lds_list) or bool(re.search(r"\bluci(?:fer)?\b|light\s*demon", full_low))
     pair = g2g_floor_for_lds(qtd, has_lucifer=luci)
     if not pair or qtd is None:
         return None
-    if floor_overrides and qtd in floor_overrides:
+    if not luci and floor_overrides and qtd in floor_overrides:
         pair = floor_overrides[qtd]
-
-    lucifer_floored = False
-    if luci and qtd >= 3:
-        extra_q = max(0, min(qtd - 8, 8))
-        lpair = LUCIFER_FLOOR_USD.get(qtd) if qtd <= 8 else (540 + extra_q * 50, 780 + extra_q * 70)
-        if lpair:
-            pair = (
-                max(pair[0], lpair[0], pair[0] + 60),
-                max(pair[1], lpair[1], pair[1] + 95),
-            )
-            lucifer_floored = True
-
-    combo_tier, combo_partners = detect_lucifer_combo(row)
-    combo_boosted = False
-    if combo_tier:
-        q_key = 5 if (combo_tier == "mega" and qtd >= 5) else qtd
-        combo_pair = LUCIFER_COMBO_FLOOR_USD.get(combo_tier, {}).get(q_key)
-        if combo_pair:
-            new_pair = (max(pair[0], combo_pair[0]), max(pair[1], combo_pair[1]))
-            if new_pair != pair:
-                pair = new_pair
-                combo_boosted = True
 
     usd_brl = float((fx_rates or DEFAULT_FX_TO_BRL).get("USD", USD_TO_BRL))
     ns = norm_server(row.get("servidor") or "")
     srv_factor = SERVER_RESALE_FACTOR.get(ns, 0.90)
     srv_lbl = "Global" if ns == "global" else "Europa" if ns == "europa" else "Ásia" if ns == "asia" else "N/I"
-
-    lds_raw_txt = str(row.get("lds_texto") or "")
-    pvp_raw_txt = str(row.get("pvp_extras") or "")
-    runas_raw_txt = str(row.get("runas_speed") or "")
-    full_txt = f"{lds_raw_txt} {runas_raw_txt} {pvp_raw_txt}".strip()
 
     sw_raw = to_int(row.get("swift_max")) or extract_swift_from_text(full_txt)
     sw_b100 = normalize_swift_base100(sw_raw, full_txt)
@@ -1297,76 +1470,158 @@ def estimate_resale_margin(
     estagio_key = estagio_raw.lower() if estagio_raw.lower() in STAGE_USD_WEIGHT else "mid"
     estagio_lbl = "Starter" if estagio_key == "starter" else "Endgame" if estagio_key == "endgame" else "Mid"
 
-    canon_lds_list = _parse_canon_lds(row.get("lds_canonicos"))
-    tier_max = str(row.get("tier_max") or "").strip().upper()
-    q_s = to_int(row.get("qtd_tier_s")) or 0
     lds_txt_low = strip_accents(lds_raw_txt).lower()
     is_anon = (not canon_lds_list and not luci) or ("ver album" in lds_txt_low and not canon_lds_list and not luci)
 
-    # Peso 65-70% nos LDs (Matriz Veterana + Speed Lead + Collab original) / 30-35% em Runas
     ld_quality = compute_ld_quality_score(canon_lds_list, qtd, full_txt)
-    stage_w = STAGE_USD_WEIGHT[estagio_key]
-    if is_anon:
-        quality_mult = 0.82
-        if sw_b100 is None or sw_b100 < 215:
-            stage_w = min(stage_w, 0.20)
-    elif ld_quality >= 1.65:
-        quality_mult = 1.15
-    elif ld_quality >= 1.38:
-        quality_mult = 1.06
-    elif ld_quality >= 1.15:
-        quality_mult = 1.00
-    elif ld_quality >= 0.95:
-        quality_mult = 0.92
-    else:
-        quality_mult = 0.84
-        if sw_b100 is None or sw_b100 < 215:
-            stage_w = min(stage_w, 0.25)
+    tmap = _get_json_tier_map()
+    tier_breakdown = [
+        {"ld": ld, "tier": tmap.get(ld, "B")}
+        for ld in sorted(canon_lds_list, key=lambda n: (-TIER_RANK.get(tmap.get(n, "B"), 1), n))
+    ]
 
-    # Bonus moderado de runas (usando Swift base 100 corrigido 0.25x!)
-    bonus = 1.0
-    bonus_tags = []
-    if combo_boosted and combo_partners:
-        bonus_tags.append(f"Combo God-Tier (Lúcifer+{combo_partners[0]})")
-    elif lucifer_floored:
-        bonus_tags.append("Lúcifer")
-    elif luci:
-        bonus += 0.08 if qtd == 2 else 0.14
-        bonus_tags.append("Lúcifer")
-    if collab_orig >= 1:
-        bonus_tags.append(f"{collab_orig}×Collab")
+    # Bônus moderado de runas (Swift base 100 corrigido 0.25x!)
+    rune_bonus = 1.0
+    bonus_tags: list[str] = []
     if sw_b100 is not None and sw_b100 >= 225:
-        bonus += 0.09 if ld_quality >= 1.0 else 0.05
+        rune_bonus += 0.08 if ld_quality >= 0.95 else 0.04
         bonus_tags.append(f"Swift {sw_b100}b100")
     elif sw_b100 is not None and sw_b100 >= 215:
-        bonus += 0.05 if ld_quality >= 1.0 else 0.02
+        rune_bonus += 0.04 if ld_quality >= 0.95 else 0.02
         bonus_tags.append(f"Swift {sw_b100}b100")
-    bonus = min(bonus, 1.25)
+    rune_bonus = min(rune_bonus, 1.10)
+    if collab_orig >= 1:
+        bonus_tags.append(f"{collab_orig}×Collab")
 
-    base_floor_usd = round(pair[0] * srv_factor * quality_mult * bonus)
-    base_ceil_usd = round(pair[1] * srv_factor * quality_mult * bonus)
-    if base_ceil_usd < base_floor_usd + 15:
-        base_ceil_usd = base_floor_usd + 15
-    base_mid_usd = round(base_floor_usd + (base_ceil_usd - base_floor_usd) * stage_w)
+    stage_adj = -0.06 if estagio_key == "starter" else (0.06 if estagio_key == "endgame" else 0.0)
 
-    # Matching direto contra concorrentes reais (Eldorado + PA) ponderados por giro
-    match_res = match_intl_comps(row, intl_offers) if intl_offers else {"comps": [], "eld_p25": None, "eld_p50": None, "eld_p75": None, "raw_count": 0, "effective_n": 0}
+    combo_tier, combo_partners = detect_lucifer_combo(row)
+    combo_v4, combo_v4_partners = detect_lucifer_combo_v4(row)
+
+    row_for_match = dict(row)
+    row_for_match["tem_lucifer"] = int(luci)
+    q_floor = compute_ld_quantity_floor(intl_offers, ns or "global", qtd, has_lucifer=luci) if intl_offers else {
+        "min_real_usd": None, "fast_p20_usd": None, "patient_p35_usd": None, "cheapest_links": [], "sample_count": 0,
+    }
+    match_res = match_intl_comps(row_for_match, intl_offers) if intl_offers else {
+        "comps": [], "eld_p15": None, "eld_p20": None, "eld_p25": None, "eld_p35": None, "eld_p50": None, "eld_p75": None, "raw_count": 0, "effective_n": 0,
+    }
     eff_n = int(match_res["effective_n"] or 0)
-    if eff_n >= 4 and match_res["eld_p50"]:
-        w_comp = 0.65
-        floor_usd = round(w_comp * match_res["eld_p25"] + (1.0 - w_comp) * base_floor_usd)
-        realistic_usd = round(w_comp * match_res["eld_p50"] + (1.0 - w_comp) * base_mid_usd)
-        ceil_usd = round(w_comp * match_res["eld_p75"] + (1.0 - w_comp) * base_ceil_usd)
-    elif eff_n >= 2 and match_res["eld_p50"]:
-        w_comp = 0.45
-        floor_usd = round(w_comp * match_res["eld_p25"] + (1.0 - w_comp) * base_floor_usd)
-        realistic_usd = round(w_comp * match_res["eld_p50"] + (1.0 - w_comp) * base_mid_usd)
-        ceil_usd = round(w_comp * match_res["eld_p75"] + (1.0 - w_comp) * base_ceil_usd)
+
+    if luci:
+        # ====== CAMINHO B: MOTOR DEDICADO DE LÚCIFER (CATEGORIA PRÓPRIA EQUILIBRADA) ======
+        luci_srv = 1.00 if ns == "global" else (0.85 if ns == "europa" else (0.78 if ns == "asia" else 0.90))
+        q_key = min(qtd, 5) if combo_v4 in ("ss", "splus", "s") else min(max(qtd, 2), 8)
+        lpair = LUCIFER_COMBO_FLOOR_USD.get(combo_v4, LUCIFER_FLOOR_USD).get(q_key)
+        if not lpair:
+            extra_q = max(0, qtd - 8)
+            lpair = (510 + extra_q * 48, 630 + extra_q * 60)
+
+        m_floor = lpair[0] * luci_srv
+        m_ceil = lpair[1] * luci_srv
+        # Para 5+ LDs com Lúcifer: garante prêmio aditivo sobre o piso comum sem diluição pela média
+        if qtd >= 5:
+            q_floor_common = compute_ld_quantity_floor(intl_offers, ns or "global", qtd, has_lucifer=False) if intl_offers else {"min_real_usd": None, "sample_count": 0}
+            common_anchor = (
+                float(q_floor_common["min_real_usd"])
+                if (q_floor_common.get("sample_count", 0) >= 3 and q_floor_common.get("min_real_usd"))
+                else float(pair[0]) * luci_srv
+            )
+            add_prem = LUCIFER_ADDITIVE_PREMIUM.get(combo_v4, 95) * luci_srv
+            add_floor = common_anchor + add_prem
+            m_floor = max(m_floor, add_floor)
+            m_ceil = max(m_ceil, add_floor * 1.24)
+
+        m_mid = m_floor + (m_ceil - m_floor) * 0.55
+        if rune_bonus > 1.0 or stage_adj != 0.0:
+            mult_r = max(0.92, min(1.12, rune_bonus + stage_adj * 0.8))
+            m_floor *= mult_r
+            m_mid *= mult_r
+            m_ceil *= mult_r
+
+        # Bônus discreto de liquidez para sinergia Lúcifer + Leo (+5% cap +US$ 20)
+        if re.search(r"\bleo\b", full_low):
+            leo_add = min(20.0, m_mid * 0.05)
+            m_floor += leo_add * 0.7
+            m_mid += leo_add
+            m_ceil += leo_add
+            bonus_tags.append("Leo")
+
+        if combo_v4 == "ss" and combo_v4_partners:
+            bonus_tags.insert(0, f"Lúcifer+{combo_v4_partners[0]} (SS)")
+        elif combo_v4 == "splus" and combo_v4_partners:
+            bonus_tags.insert(0, f"Lúcifer+{combo_v4_partners[0]} (S+)")
+        elif combo_v4 == "s" and combo_v4_partners:
+            bonus_tags.insert(0, f"Lúcifer+{combo_v4_partners[0]} (S)")
+        else:
+            bonus_tags.insert(0, "Lúcifer")
+
+        base_floor_usd = round(m_floor)
+        base_mid_usd = round(m_mid)
+        base_ceil_usd = round(max(m_ceil, m_mid + 20))
+
+        # Blend equilibrado com concorrentes reais DE LÚCIFER (45% market / 55% modelo)
+        if eff_n >= 3 and match_res.get("eld_p20"):
+            floor_usd = round(0.45 * match_res["eld_p15"] + 0.55 * base_floor_usd)
+            realistic_usd = round(0.45 * match_res["eld_p20"] + 0.55 * base_mid_usd)
+            ceil_usd = round(0.45 * match_res["eld_p35"] + 0.55 * base_ceil_usd)
+            # Evita superestimar Lúcifer muito acima do quartil real (1.20x P25)
+            cap_luci = round(float(match_res["eld_p25"]) * 1.20)
+            if combo_v4 == "ss":
+                # Protege piso validado por venda real (#5 = US$ 399 em 3LD Luci+Neph Global)
+                min_ss = round(base_floor_usd * 0.90)
+                realistic_usd = max(min_ss, min(realistic_usd, max(cap_luci, round(base_ceil_usd * 1.02))))
+            else:
+                realistic_usd = min(realistic_usd, max(cap_luci, base_floor_usd))
+        else:
+            floor_usd, realistic_usd, ceil_usd = base_floor_usd, base_mid_usd, base_ceil_usd
+
+        qty_floor_anchor = round(float(q_floor["min_real_usd"])) if (q_floor["sample_count"] >= 2 and q_floor["min_real_usd"]) else base_floor_usd
     else:
-        floor_usd, realistic_usd, ceil_usd = base_floor_usd, base_mid_usd, base_ceil_usd
+        # ====== CAMINHO A: CONTAS SEM LÚCIFER (GIRO REALISTA + TRAVA ANTI-INFLAÇÃO) ======
+        floor_anchor_usd = (
+            float(q_floor["min_real_usd"])
+            if (q_floor["sample_count"] >= 3 and q_floor["min_real_usd"])
+            else float(pair[0]) * srv_factor
+        )
+        if is_anon or ld_quality < 0.70:
+            floor_mult, mid_mult, cap_mult = 0.92, 0.98, 1.05
+        elif ld_quality < 1.05:
+            floor_mult, mid_mult, cap_mult = 0.98, 1.08, 1.22
+        elif ld_quality < 1.40:
+            floor_mult, mid_mult, cap_mult = 1.05, 1.18, 1.35
+        elif ld_quality < 1.75:
+            floor_mult, mid_mult, cap_mult = 1.12, 1.28, 1.48
+        else:
+            floor_mult, mid_mult, cap_mult = 1.20, 1.38, 1.60
+
+        stage_mult = max(0.92, min(1.08, 1.0 + stage_adj))
+        base_floor_usd = round(floor_anchor_usd * floor_mult * rune_bonus)
+        base_mid_usd = round(floor_anchor_usd * mid_mult * rune_bonus * stage_mult)
+        base_ceil_usd = round(floor_anchor_usd * cap_mult * rune_bonus * stage_mult)
+
+        if eff_n >= 4 and match_res.get("eld_p20"):
+            w_comp = 0.55
+            floor_usd = round(w_comp * match_res["eld_p15"] + (1.0 - w_comp) * base_floor_usd)
+            realistic_usd = round(w_comp * match_res["eld_p20"] + (1.0 - w_comp) * base_mid_usd)
+            ceil_usd = round(w_comp * match_res["eld_p35"] + (1.0 - w_comp) * base_ceil_usd)
+        elif eff_n >= 2 and match_res.get("eld_p20"):
+            w_comp = 0.35
+            floor_usd = round(w_comp * match_res["eld_p15"] + (1.0 - w_comp) * base_floor_usd)
+            realistic_usd = round(w_comp * match_res["eld_p20"] + (1.0 - w_comp) * base_mid_usd)
+            ceil_usd = round(w_comp * match_res["eld_p35"] + (1.0 - w_comp) * base_ceil_usd)
+        else:
+            floor_usd, realistic_usd, ceil_usd = base_floor_usd, base_mid_usd, base_ceil_usd
+
+        # TRAVA TETO ANTI-INFLAÇÃO OBRIGATÓRIA
+        max_allowed = round(floor_anchor_usd * cap_mult * rune_bonus)
+        realistic_usd = min(realistic_usd, max_allowed)
+        ceil_usd = min(ceil_usd, round(max_allowed * 1.12))
+        qty_floor_anchor = round(floor_anchor_usd)
 
     floor_usd = max(15, floor_usd)
     realistic_usd = max(floor_usd + 5, realistic_usd)
+    floor_usd = min(floor_usd, max(15, realistic_usd - 5))
     ceil_usd = max(realistic_usd + 10, ceil_usd)
 
     net_min = calc_real_net_brl(floor_usd, usd_brl, fee_pct=PLATFORM_FEES["Eldorado"])
@@ -1394,6 +1649,10 @@ def estimate_resale_margin(
         "confidence_level": confidence_level,
         "comps_count": eff_n,
         "matched_comps": match_res["comps"],
+        "qty_floor_usd": qty_floor_anchor,
+        "qty_floor_samples": int(q_floor["sample_count"] or 0),
+        "cheapest_links": q_floor["cheapest_links"],
+        "ld_tier_breakdown": tier_breakdown,
     }
 
     if p_now is not None and p_now > 0:
@@ -1825,9 +2084,9 @@ def compute_market_detailed(conn: sqlite3.Connection) -> dict:
         floor_src = floor_sources.get(ld_sort, "Tabela base")
         if srv_key == "Europa" and ld_sort in eu_floors and ld_sort not in get_calibrated_floor_overrides(conn):
             erow = eu_floors[ld_sort]
-            elo = round(erow.get("p10_usd") or (float(erow.get("p25_usd")) * 0.88 if erow.get("p25_usd") else 0) or erow.get("min_real_usd") or 0)
-            raw_ehi = (float(erow.get("p50_usd")) * 0.90) if erow.get("p50_usd") else ((float(erow.get("p75_usd")) * 0.82) if erow.get("p75_usd") else round(elo * 1.32))
-            ehi = round(max(elo + 35, raw_ehi))
+            elo = round(erow.get("p10_usd") or (float(erow.get("p25_usd")) * 0.85 if erow.get("p25_usd") else 0) or erow.get("min_real_usd") or 0)
+            raw_ehi = (float(erow.get("p25_usd")) * 1.05) if erow.get("p25_usd") else ((float(erow.get("p50_usd")) * 0.72) if erow.get("p50_usd") else round(elo * 1.25))
+            ehi = round(max(elo + 25, raw_ehi))
             if elo > 0:
                 g2g_lo, g2g_hi = elo, ehi
                 floor_src = "Eldorado Europa"
@@ -2500,13 +2759,34 @@ def backfill_real_post_dates_and_fixes(conn: sqlite3.Connection, force: bool = F
     return changed
 
 
+def sync_tiers_v4_once(conn: sqlite3.Connection, force: bool = False) -> int:
+    """Sincronização one-shot da hierarquia v4 (SSS/SS/S+/S/A/B/C) em tier_lds, anuncios e ld_market_value."""
+    global _JSON_TIER_MAP_CACHE
+    if not force and get_meta(conn, "tiers_v4_synced") == "done":
+        return 0
+    _JSON_TIER_MAP_CACHE = None
+    tiers_json = Path(__file__).resolve().parent / "tiers_ld.json"
+    if tiers_json.exists():
+        sync_tiers_from_json(conn, tiers_json)
+    rows = conn.execute("SELECT ld_canonico, tier FROM tier_lds").fetchall()
+    for r in rows:
+        conn.execute(
+            "UPDATE ld_market_value SET tier_atual=?, tier_sugerido=CASE WHEN ? IN ('SSS','SS','S+') THEN '' ELSE tier_sugerido END WHERE ld_canonico=?",
+            (r["tier"], r["tier"], r["ld_canonico"]),
+        )
+    set_meta(conn, "tiers_v4_synced", "done")
+    conn.commit()
+    return len(rows)
+
+
 def cleanup_legacy_bad_rows(conn: sqlite3.Connection, force: bool = False) -> dict:
     """Limpeza one-shot de linhas legadas corrompidas e migração de expiradas para vendidas (sem repost)."""
     migrated_sold = migrate_expired_to_sold(conn, force=force)
     archived_fb_old = cleanup_old_fb_search_zombies(conn, force=force)
     backfilled_dates = backfill_real_post_dates_and_fixes(conn, force=force)
+    tiers_v4_n = sync_tiers_v4_once(conn, force=force)
     if not force and get_meta(conn, "cleanup_legacy_v2") == "done":
-        tot = migrated_sold + archived_fb_old + backfilled_dates
+        tot = migrated_sold + archived_fb_old + backfilled_dates + (1 if tiers_v4_n > 0 else 0)
         return {
             "skipped": tot == 0,
             "ignored_ineligible": 0,
@@ -2516,6 +2796,7 @@ def cleanup_legacy_bad_rows(conn: sqlite3.Connection, force: bool = False) -> di
             "migrated_sold": migrated_sold,
             "archived_fb_old": archived_fb_old,
             "backfilled_dates": backfilled_dates,
+            "tiers_v4_synced": tiers_v4_n,
             "total_changed": tot,
         }
 
@@ -2920,7 +3201,7 @@ def _select_effective_intl_floors(
             continue
         base_floor = (
             to_num(chosen.get("p10_usd"))
-            or (float(chosen.get("p25_usd")) * 0.88 if to_num(chosen.get("p25_usd")) else None)
+            or (float(chosen.get("p25_usd")) * 0.85 if to_num(chosen.get("p25_usd")) else None)
             or to_num(chosen.get("min_real_usd"))
         )
         if base_floor is None or base_floor <= 0:
@@ -2933,15 +3214,15 @@ def _select_effective_intl_floors(
                 base_floor = max(lo_bound, min(hi_bound, base_floor))
         floor_usd = max(10, round(float(base_floor)))
         raw_ceil = (
-            float(chosen.get("p50_usd")) * 0.90
-            if to_num(chosen.get("p50_usd"))
+            float(chosen.get("p25_usd")) * 1.05
+            if to_num(chosen.get("p25_usd"))
             else (
-                float(chosen.get("p75_usd")) * 0.82
-                if to_num(chosen.get("p75_usd"))
-                else round(floor_usd * 1.32)
+                float(chosen.get("p50_usd")) * 0.72
+                if to_num(chosen.get("p50_usd"))
+                else round(floor_usd * 1.25)
             )
         )
-        ceil_usd = max(floor_usd + 35, round(float(raw_ceil)))
+        ceil_usd = max(floor_usd + 25, round(float(raw_ceil)))
         overrides[q] = (floor_usd, ceil_usd)
         sources[q] = source_labels.get(str(chosen.get("fonte") or ""), "Eldorado ao vivo")
 
@@ -3083,10 +3364,11 @@ def list_ld_market_values(conn: sqlite3.Connection) -> list[dict]:
 def apply_tier_suggestion(
     conn: sqlite3.Connection, ld_canonico: str, new_tier: str, tiers_json_path: Path | None = None
 ) -> dict | None:
-    """Aplica mudança de tier aprovada em tier_lds, ld_market_value e tiers_ld.json."""
+    """Aplica mudança de tier aprovada em tier_lds, ld_market_value, anuncios e tiers_ld.json."""
+    global _JSON_TIER_MAP_CACHE
     ld = str(ld_canonico or "").strip()
     tier = str(new_tier or "").strip().upper()
-    if not ld or tier not in ("S", "A", "B", "C"):
+    if not ld or tier not in ("SSS", "SS", "S+", "S", "A", "B", "C"):
         return None
     peso = TIER_WEIGHT.get(tier, 5)
     cur = conn.execute(
@@ -3103,6 +3385,7 @@ def apply_tier_suggestion(
         (tier, ld),
     )
     conn.commit()
+    _JSON_TIER_MAP_CACHE = None
 
     if tiers_json_path is None:
         tiers_json_path = Path(__file__).resolve().parent / "tiers_ld.json"
@@ -3122,6 +3405,7 @@ def apply_tier_suggestion(
         except Exception:
             pass
 
+    recompute_all_tiers(conn)
     row = conn.execute("SELECT * FROM ld_market_value WHERE ld_canonico=?", (ld,)).fetchone()
     return dict(row) if row else {"ld_canonico": ld, "tier_atual": tier, "tier_sugerido": ""}
 

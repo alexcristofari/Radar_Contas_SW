@@ -1192,6 +1192,7 @@ def build_dashboard_payload(conn) -> dict:
             "g2g_confidence_level": g2g.get("confidence_level") if g2g else "baixa",
             "g2g_ld_quality": g2g.get("ld_quality_score") if g2g else None,
             "g2g_comps_count": g2g.get("comps_count") if g2g else 0,
+            "g2g_qty_floor_usd": g2g.get("qty_floor_usd") if g2g else None,
             "swift_base100": g2g.get("swift_base100") if g2g else None,
             "collab_orig_count": g2g.get("collab_orig_count") if g2g else 0,
             "g2g_tip": g2g["discord_txt"].replace("**", "").replace("\n", " • ") if g2g else "",

@@ -273,7 +273,8 @@ def fetch_eldorado_offers(
     # Passada 2: buscas direcionadas ascendentes para pisos mais baratos de 4-8 LDs e LDs ancora
     targeted_queries = (
         "4LD", "4 LD", "5LD", "5 LD", "6LD", "6 LD", "7LD", "7 LD", "8LD", "8 LD",
-        "Lucifer", "Zerath", "Nephthys", "Maximilian", "Giana", "Lora",
+        "Lucifer", "Global Lucifer", "Europe Lucifer", "Lucifer Nephthys", "Lucifer Maximilian",
+        "Zerath", "Nephthys", "Maximilian", "Giana", "Lora",
         "Ragdoll", "Tian Lang", "Kovarci", "Wedjat", "Han",
     )
     for q in targeted_queries:
@@ -301,14 +302,19 @@ def aggregate_offers_to_floors(
     servers: tuple[str, ...] = TARGET_SERVERS,
     ld_counts: tuple[int, ...] = (4, 5, 6, 7, 8, 9),
 ) -> list[dict]:
-    """Agrupa ofertas válidas por (servidor, qtd_lds), calcula percentis e grava no SQLite."""
+    """Agrupa ofertas válidas (sem Lúcifer) por (servidor, qtd_lds), calcula percentis e grava no SQLite."""
     now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    luci_re = re.compile(r"\bluci(?:fer)?\b|light\s*demon|demon\s*light", re.I)
     grouped: dict[tuple[str, int], list[dict]] = {}
     for off in offers:
         srv = off.get("servidor")
         q = off.get("qtd_lds")
-        if srv in servers and q in ld_counts:
-            grouped.setdefault((srv, int(q)), []).append(off)
+        if srv not in servers or q not in ld_counts:
+            continue
+        # Mantém contas com Lúcifer fora do piso comum para não inflar 4–9 LD normais
+        if off.get("tem_lucifer") or luci_re.search(str(off.get("title") or "")):
+            continue
+        grouped.setdefault((srv, int(q)), []).append(off)
 
     saved: list[dict] = []
     for (srv, q), items in sorted(grouped.items()):

@@ -260,9 +260,14 @@ function renderFloorsAndMetaTab(payload, marketState) {
   const sugCount = ldMetaAll.filter(x => Boolean(x.tier_sugerido)).length;
   const fMode = marketState.metaFilter || "all";
   let metaRows = ldMetaAll.filter(r => {
+    const t = String(r.tier_atual || "").toUpperCase();
     if (fMode === "hot") return String(r.tendencia || "").includes("Em alta");
     if (fMode === "arb") return String(r.tendencia || "").includes("Arbitragem");
-    if (fMode === "tierS") return r.tier_atual === "S" || r.tier_atual === "S+";
+    if (fMode === "tierSS") return t === "SSS" || t === "SS";
+    if (fMode === "tierSPlus") return t === "S+";
+    if (fMode === "tierS") return t === "S";
+    if (fMode === "tierA") return t === "A";
+    if (fMode === "tierBC") return t === "B" || t === "C";
     if (fMode === "sug") return Boolean(r.tier_sugerido);
     return true;
   });
@@ -386,9 +391,11 @@ function renderFloorsAndMetaTab(payload, marketState) {
               const expKey = `${srv}|${q}`;
               const isExp = marketState.expandedFloorKey === expKey;
               const links = (eld && Array.isArray(eld.top_links)) ? eld.top_links : [];
-              const eldP25 = eld ? (eld.p25_usd ?? eld.min_real_usd) : null;
-              const eldNet = eldP25 ? Math.round(Number(eldP25) * 0.90 * 0.97 * fxUsd) : null;
-              const paP25 = pa ? (pa.p25_usd ?? pa.min_real_usd) : null;
+              const eldMin = eld ? (eld.min_real_usd ?? eld.p10_usd ?? eld.p25_usd) : null;
+              const eldP20 = eld ? (eld.p10_usd != null && eld.p25_usd != null ? Math.round(Number(eld.p10_usd) * 0.35 + Number(eld.p25_usd) * 0.65) : (eld.p25_usd ?? eldMin)) : null;
+              const eldNet = eldMin ? Math.round(Number(eldMin) * 0.90 * 0.97 * fxUsd) : null;
+              const paMin = pa ? (pa.min_real_usd ?? pa.p10_usd ?? pa.p25_usd) : null;
+              const paP20 = pa ? (pa.p25_usd ?? paMin) : null;
               const paBadge = !pa
                 ? ""
                 : pa.fonte === "assistido_pa"
@@ -403,10 +410,10 @@ function renderFloorsAndMetaTab(payload, marketState) {
                 <tr>
                   <td><strong>${q} LDs</strong></td>
                   <td class="num">
-                    ${eld ? `<strong style="color:var(--sem-gold)">US$ ${Math.round(eldP25)}–${Math.round(eld.p50_usd || eldP25)}</strong><div class="price-sub">Mín US$ ${Math.round(eld.min_real_usd || eldP25)} &bull; ${eld.amostras || 0} ofertas</div>` : '<span class="muted">Sem coleta</span>'}
+                    ${eld ? `<strong style="color:var(--sem-gold)">US$ ${Math.round(eldMin)}–${Math.round(eldP20 || eldMin)}</strong><div class="price-sub">Mín / P20 &bull; Mediana US$ ${Math.round(eld.p50_usd || eldP20 || eldMin)} (${eld.amostras || 0} ofertas)</div>` : '<span class="muted">Sem coleta</span>'}
                   </td>
                   <td class="num">
-                    ${pa ? `<strong>US$ ${Math.round(paP25)}–${Math.round(pa.p50_usd || paP25)}</strong><div class="price-sub">${paBadge}</div>` : '<span class="muted">—</span>'}
+                    ${pa ? `<strong>US$ ${Math.round(paMin)}–${Math.round(paP20 || paMin)}</strong><div class="price-sub">${paBadge}</div>` : '<span class="muted">—</span>'}
                   </td>
                   <td class="num" style="color:var(--sem-profit)">${eldNet != null ? `${fmtBRL(eldNet)} <span class="muted">(piso)</span>` : "—"}</td>
                   <td><span class="tag ${activeSrc === "Tabela base" ? "" : "tag-accent"}">${esc(activeSrc)}</span></td>
@@ -446,9 +453,13 @@ function renderFloorsAndMetaTab(payload, marketState) {
         </div>
         <div class="toolbar-group">
           <button class="pill ${fMode === "all" ? "active" : ""}" data-mfilt="all" type="button">Todos (${ldMetaAll.length})</button>
+          <button class="pill ${fMode === "tierSS" ? "active" : ""}" data-mfilt="tierSS" type="button">SSS / SS</button>
+          <button class="pill ${fMode === "tierSPlus" ? "active" : ""}" data-mfilt="tierSPlus" type="button">S+</button>
+          <button class="pill ${fMode === "tierS" ? "active" : ""}" data-mfilt="tierS" type="button">S</button>
+          <button class="pill ${fMode === "tierA" ? "active" : ""}" data-mfilt="tierA" type="button">A</button>
+          <button class="pill ${fMode === "tierBC" ? "active" : ""}" data-mfilt="tierBC" type="button">B / C</button>
           <button class="pill ${fMode === "hot" ? "active" : ""}" data-mfilt="hot" type="button">Em alta</button>
           <button class="pill ${fMode === "arb" ? "active" : ""}" data-mfilt="arb" type="button">Arbitragem BR</button>
-          <button class="pill ${fMode === "tierS" ? "active" : ""}" data-mfilt="tierS" type="button">Tier S</button>
           ${sugCount ? `<button class="pill ${fMode === "sug" ? "active" : ""}" data-mfilt="sug" type="button">Sugestões (${sugCount})</button>` : ""}
           <select id="sel-meta-sort" style="height:28px;font-size:12px">
             <option value="valor_score" ${sKey === "valor_score" ? "selected" : ""}>Ordenar: Score</option>
@@ -476,15 +487,17 @@ function renderFloorsAndMetaTab(payload, marketState) {
               const prem = m.premio_usd;
               const premStr = prem == null ? "—" : `${prem >= 0 ? "+" : "-"}US$ ${Math.abs(Math.round(prem))}`;
               const premCls = prem != null && prem >= 25 ? "roi-pos" : prem != null && prem <= -20 ? "roi-warn" : "";
-              const tierCls = (m.tier_atual === "S+" || m.tier_atual === "S") ? "tag-gold" : m.tier_atual === "A" ? "tag-accent" : "";
-              const tendStr = String(m.tendencia || "⚖️ Estável");
+              const tCur = String(m.tier_atual || "B").toUpperCase();
+              const tierCls = tCur === "SSS" ? "tag-gold" : (tCur === "SS" || tCur === "S+") ? "tag-profit" : (tCur === "S" || tCur === "A") ? "tag-accent" : "";
+              const tendStr = String(m.tendencia || "Estável").replace(/^[^\w\sÀ-ÿ]+\s*/, "");
               const tendCls = tendStr.includes("Arbitragem") ? "tag-profit" : tendStr.includes("Em alta") ? "tag-gold" : tendStr.includes("Frio") ? "tag-danger" : "";
+              const tierOpts = ["SSS", "SS", "S+", "S", "A", "B", "C"].map(t => `<option value="${t}" ${tCur === t ? "selected" : ""}>${t}</option>`).join("");
               return `
                 <tr class="clickable" data-meta-ld="${esc(m.ld_canonico)}">
                   <td>
                     <div style="display:flex;align-items:center;gap:6px">
                       <strong>${esc(m.ld_canonico)}</strong>
-                      <span class="tag ${tierCls}">Tier ${esc(m.tier_atual || "?")}</span>
+                      <span class="tag ${tierCls}">${esc(tCur)}</span>
                     </div>
                     ${m.rta_role ? `<div class="price-sub">${esc(m.rta_role)}</div>` : ""}
                   </td>
@@ -502,8 +515,11 @@ function renderFloorsAndMetaTab(payload, marketState) {
                   <td class="num hide-sm">${m.preco_br_p50 != null ? fmtBRL(m.preco_br_p50) : "—"}</td>
                   <td><span class="tag ${tendCls}">${esc(tendStr)}</span></td>
                   <td class="num" onclick="event.stopPropagation()">
-                    <strong>${Math.round(m.valor_score || 0)}</strong><span class="muted">/100</span>
-                    ${m.tier_sugerido ? `<div style="margin-top:4px"><button class="btn btn-sm btn-gold" data-apply-ld="${esc(m.ld_canonico)}" data-apply-tier="${esc(m.tier_sugerido)}" type="button">Aplicar Tier ${esc(m.tier_sugerido)}</button></div>` : ""}
+                    <div style="display:inline-flex;align-items:center;gap:6px">
+                      <span><strong>${Math.round(m.valor_score || 0)}</strong><span class="muted">/100</span></span>
+                      <select class="sel-ld-tier" data-ld="${esc(m.ld_canonico)}" style="height:26px;font-size:11.5px;padding:0 4px" aria-label="Tier de ${esc(m.ld_canonico)}">${tierOpts}</select>
+                    </div>
+                    ${m.tier_sugerido ? `<div style="margin-top:4px"><button class="btn btn-sm btn-gold" data-apply-ld="${esc(m.ld_canonico)}" data-apply-tier="${esc(m.tier_sugerido)}" type="button">Aplicar ${esc(m.tier_sugerido)}</button></div>` : ""}
                   </td>
                 </tr>
               `;
@@ -593,6 +609,26 @@ function bindFloorsAndMetaEvents(root, marketState, handlers) {
       } catch (err) {
         showToast(err.message, true);
         b.disabled = false;
+      }
+    };
+  });
+  root.querySelectorAll(".sel-ld-tier").forEach(sel => {
+    sel.onclick = e => e.stopPropagation();
+    sel.onchange = async e => {
+      e.stopPropagation();
+      const ld = sel.dataset.ld;
+      const newTier = sel.value;
+      sel.disabled = true;
+      try {
+        await apiJson("/api/ld-meta/apply-tier", "POST", {
+          ld_canonico: ld,
+          new_tier: newTier,
+        });
+        showToast(`${ld} movido para Tier ${newTier}!`);
+        await handlers.refresh();
+      } catch (err) {
+        showToast(err.message, true);
+        sel.disabled = false;
       }
     };
   });

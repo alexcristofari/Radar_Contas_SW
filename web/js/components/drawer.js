@@ -116,6 +116,8 @@ export async function openAccountDrawer(anuncioId, opts = {}) {
     const isWpp = (a.origens || "").toLowerCase().includes("whatsapp");
 
     const comps = Array.isArray(g.matched_comps) ? g.matched_comps : [];
+    const cheapestLinks = Array.isArray(g.cheapest_links) ? g.cheapest_links : [];
+    const tierBreakdown = Array.isArray(g.ld_tier_breakdown) ? g.ld_tier_breakdown : [];
     const confLvl = g.confidence_level || "baixa";
     const confScore = g.confidence_score ?? 0;
     const confCls = confLvl === "alta" ? "tag-profit" : confLvl === "media" ? "tag-gold" : "";
@@ -125,6 +127,33 @@ export async function openAccountDrawer(anuncioId, opts = {}) {
       if (st === "encalhada") return '<span class="tag tag-danger">Encalhada</span>';
       return '<span class="tag">Ativa</span>';
     };
+    const tierBadgeCls = t => {
+      if (t === "SSS") return "tag-gold";
+      if (t === "SS" || t === "S+") return "tag-profit";
+      if (t === "S" || t === "A") return "tag-accent";
+      return "";
+    };
+    const tierChipsHtml = tierBreakdown.length
+      ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px">${tierBreakdown.map(tb => `<span class="tag ${tierBadgeCls(tb.tier)}">${esc(tb.tier)} • ${esc(tb.ld)}</span>`).join("")}</div>`
+      : "";
+    const cheapestHtml = cheapestLinks.length
+      ? `<div style="margin-bottom:10px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:rgba(255,255,255,0.02)">
+          <div style="font-size:11.5px;font-weight:600;color:var(--text-secondary);margin-bottom:4px">
+            Menores Preços Reais da Faixa (${g.qty_floor_usd != null ? fmtUSD(g.qty_floor_usd) : "—"} base • ${g.qty_floor_samples ?? 0} amostras)
+          </div>
+          ${cheapestLinks.map((c, idx) => {
+            const cu = safeUrl(c.url);
+            return `
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;${idx < cheapestLinks.length - 1 ? "border-bottom:1px solid var(--border);" : ""}font-size:11.5px">
+                <div style="min-width:0;flex:1">
+                  <strong class="num">${fmtUSD(c.price_usd)}</strong> <span class="muted">${esc(c.plataforma)} • ${c.qtd_lds}LD</span>
+                  <div class="muted" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.title || "")}</div>
+                </div>
+                ${cu ? `<a class="btn btn-sm" href="${esc(cu)}" target="_blank" rel="noopener">${ico("external", 11)} Ver</a>` : ""}
+              </div>`;
+          }).join("")}
+        </div>`
+      : "";
     const compsHtml = comps.length
       ? comps.map(c => {
           const cu = safeUrl(c.url);
@@ -213,10 +242,13 @@ export async function openAccountDrawer(anuncioId, opts = {}) {
           </div>
           <div class="muted" style="font-size:11.5px;margin-bottom:8px">
             Score LDs: <strong style="color:var(--text-primary)">${g.ld_quality_score != null ? Number(g.ld_quality_score).toFixed(2) : "—"}</strong>
+            ${g.qty_floor_usd != null ? ` &bull; Menor faixa: <strong style="color:var(--sem-gold)">${fmtUSD(g.qty_floor_usd)}</strong>` : ""}
             ${g.swift_base100 != null ? ` &bull; Swift Base 100: <strong style="color:var(--text-primary)">+${g.swift_base100}</strong>` : ""}
             ${g.collab_orig_count ? ` &bull; Collabs orig.: <strong style="color:var(--sem-gold)">${g.collab_orig_count}</strong>` : ""}
             &bull; Amostras: <strong style="color:var(--text-primary)">${g.comps_count ?? 0}</strong>
           </div>
+          ${tierChipsHtml}
+          ${cheapestHtml}
           ${compsHtml}
         </div>
 
