@@ -2808,14 +2808,26 @@ def sync_tiers_v4_once(conn: sqlite3.Connection, force: bool = False) -> int:
     return len(rows)
 
 
+def clean_ld_market_value_v4_once(conn: sqlite3.Connection, force: bool = False) -> int:
+    """Remove registros antigos não-canônicos de ld_market_value (mantém apenas os LD5 de tier_lds)."""
+    if not force and get_meta(conn, "tiers_v4_clean_lmv") == "done":
+        return 0
+    cur = conn.execute("DELETE FROM ld_market_value WHERE ld_canonico NOT IN (SELECT ld_canonico FROM tier_lds)")
+    removed = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+    set_meta(conn, "tiers_v4_clean_lmv", "done")
+    conn.commit()
+    return removed
+
+
 def cleanup_legacy_bad_rows(conn: sqlite3.Connection, force: bool = False) -> dict:
     """Limpeza one-shot de linhas legadas corrompidas e migração de expiradas para vendidas (sem repost)."""
     migrated_sold = migrate_expired_to_sold(conn, force=force)
     archived_fb_old = cleanup_old_fb_search_zombies(conn, force=force)
     backfilled_dates = backfill_real_post_dates_and_fixes(conn, force=force)
     tiers_v4_n = sync_tiers_v4_once(conn, force=force)
+    lmv_removed = clean_ld_market_value_v4_once(conn, force=force)
     if not force and get_meta(conn, "cleanup_legacy_v2") == "done":
-        tot = migrated_sold + archived_fb_old + backfilled_dates + (1 if tiers_v4_n > 0 else 0)
+        tot = migrated_sold + archived_fb_old + backfilled_dates + (1 if tiers_v4_n > 0 else 0) + (1 if lmv_removed > 0 else 0)
         return {
             "skipped": tot == 0,
             "ignored_ineligible": 0,
@@ -2826,6 +2838,7 @@ def cleanup_legacy_bad_rows(conn: sqlite3.Connection, force: bool = False) -> di
             "archived_fb_old": archived_fb_old,
             "backfilled_dates": backfilled_dates,
             "tiers_v4_synced": tiers_v4_n,
+            "lmv_removed": lmv_removed,
             "total_changed": tot,
         }
 
@@ -4073,16 +4086,37 @@ def compute_v3_intelligence_stats(conn: sqlite3.Connection) -> dict:
             spreads.append(((m_pa - m_eld) / m_eld) * 100.0)
     pa_spread_pct = round(statistics.median(spreads), 1) if spreads else None
 
-    # Backtest nas vendas reais do Meu Estoque vs avaliacao do price_eval
+    # Backtest ao vivo nas vendas reais do Meu Estoque usando o motor v4 atual
     sold_rows = conn.execute(
-        "SELECT m.id, m.qtd_lds, m.preco_venda_usd, e.fair_eld_usd "
-        "FROM meu_estoque m LEFT JOIN inventory_price_eval e ON e.inventory_id = m.id "
-        "WHERE m.status='vendida' AND m.preco_venda_usd IS NOT NULL AND m.preco_venda_usd > 0"
+        "SELECT id, servidor, qtd_lds, tem_lucifer, lds_texto, notas, preco_venda_usd "
+        "FROM meu_estoque "
+        "WHERE status='vendida' AND preco_venda_usd IS NOT NULL AND preco_venda_usd > 0"
     ).fetchall()
     errs = []
-    for sr in sold_rows:
-        if sr["fair_eld_usd"] and float(sr["fair_eld_usd"]) > 0:
-            errs.append(abs(float(sr["fair_eld_usd"]) - float(sr["preco_venda_usd"])) / float(sr["preco_venda_usd"]) * 100.0)
+    if sold_rows:
+        _, patterns = load_tier_dictionary(conn)
+        fx_rates = get_fx_rates(conn)
+        floor_overrides = get_effective_floor_overrides(conn)
+        intl_offers = list_intl_offers_history(conn)
+        for sr in sold_rows:
+            s_lds = str(sr["lds_texto"] or "")
+            s_notas = str(sr["notas"] or "")
+            s_canon = extract_canonical_lds(s_lds, patterns)
+            s_sw = extract_swift_from_text(f"{s_lds} {s_notas}")
+            s_est = "Endgame" if ("late" in s_notas.lower() or "end" in s_notas.lower() or (s_sw is not None and s_sw >= 220)) else ("Starter" if "starter" in s_notas.lower() else "Mid")
+            s_row = {
+                "servidor": sr["servidor"] or "Global",
+                "qtd_lds": sr["qtd_lds"],
+                "tem_lucifer": sr["tem_lucifer"],
+                "lds_texto": s_lds,
+                "lds_canonicos": json.dumps(s_canon, ensure_ascii=False),
+                "estagio": s_est,
+                "swift_max": s_sw,
+                "pvp_extras": s_notas,
+            }
+            est = estimate_resale_margin(s_row, fx_rates=fx_rates, floor_overrides=floor_overrides, intl_offers=intl_offers)
+            if est and est.get("realistic_usd") and float(est["realistic_usd"]) > 0:
+                errs.append(abs(float(est["realistic_usd"]) - float(sr["preco_venda_usd"])) / float(sr["preco_venda_usd"]) * 100.0)
     avg_err_pct = round(sum(errs) / len(errs), 1) if errs else None
 
     return {

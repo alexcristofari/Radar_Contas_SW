@@ -260,7 +260,7 @@ def compute_and_save_ld_meta(conn, eld_offers: list[dict] | None = None) -> dict
     eld_prems = compute_eldorado_ld_premiums(eld_offers or [], patterns)
     rta_stats, rta_fonte = load_rta_meta_stats()
 
-    all_lds = sorted(set(tier_map) | set(br_liq) | set(eld_prems) | set(rta_stats))
+    all_lds = sorted(set(tier_map))
     now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     rows: list[dict] = []
