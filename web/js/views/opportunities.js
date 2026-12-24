@@ -309,14 +309,14 @@ export function renderOpportunities(root, payload, st, searchQuery, handlers) {
 
     <div class="surface-panel">
       <div class="table-scroll">
-        <table class="data-table">
+        <table class="data-table opp-table">
           <thead>
             <tr>
-              <th>Conta &amp; LDs</th>
-              <th class="num">Preço BR</th>
-              <th>Lucro &amp; ROI Est.</th>
-              <th class="hide-sm">Quando &amp; Fonte</th>
-              <th class="num hide-mobile-act">Ação</th>
+              <th class="col-ld">Conta &amp; LDs</th>
+              <th class="num col-price">Preço BR</th>
+              <th class="col-roi">Lucro &amp; ROI Est.</th>
+              <th class="hide-sm col-source">Quando &amp; Fonte</th>
+              <th class="num hide-mobile-act col-act">Ação</th>
             </tr>
           </thead>
           <tbody>
@@ -326,22 +326,23 @@ export function renderOpportunities(root, payload, st, searchQuery, handlers) {
               const hrs = st.rmode === "seen" ? a.last_seen_hours_ago : a.added_hours_ago;
               const priceMain = a.foreign ? esc(a.obs_preco || "USD/Gringo") : fmtBRL(a.preco_brl);
               const priceSub = !a.foreign && a.r_por_ld != null ? `${fmtBRL(a.r_por_ld)}/LD` : (a.obs_preco && !a.is_latam ? esc(a.obs_preco) : "");
+              const srcLine = `${shortOrigin(a.origens || "—")}${a.vendedores ? ` • ${String(a.vendedores).slice(0, 22)}` : ""}`;
               return `
                 <tr class="clickable" data-aid="${a.id}">
-                  <td>
+                  <td class="col-ld">
                     <div class="meta-row">${renderStatusTags(a)}</div>
                     <div class="ld-line">${esc(a.lds_texto || "—")}</div>
                   </td>
-                  <td class="num">
+                  <td class="num col-price">
                     <div class="price-main">${priceMain}</div>
                     ${priceSub ? `<div class="price-sub">${priceSub}</div>` : ""}
                   </td>
-                  <td>${renderRoiCell(a)}</td>
-                  <td class="hide-sm">
-                    <div style="font-size:12.5px;font-weight:500">Visto ${relHours(hrs)}${st.rmode === "seen" && a.vezes_visto > 1 ? ` <span class="muted">(${a.vezes_visto}×)</span>` : ""}${a.post_date_label ? ` <span class="muted" style="font-size:11px;font-weight:400">&bull; Post ${esc(a.post_date_label)}</span>` : ""}</div>
-                    <div class="price-sub">${esc(shortOrigin(a.origens || "—"))} • ${esc((a.vendedores || "").slice(0, 22))}</div>
+                  <td class="col-roi">${renderRoiCell(a)}</td>
+                  <td class="hide-sm col-source">
+                    <div class="src-time" title="Visto ${esc(relHours(hrs))}${a.post_date_label ? ` • Post ${esc(a.post_date_label)}` : ""}">Visto ${relHours(hrs)}${st.rmode === "seen" && a.vezes_visto > 1 ? ` <span class="muted">(${a.vezes_visto}×)</span>` : ""}${a.post_date_label ? ` <span class="muted" style="font-size:11px;font-weight:400">&bull; Post ${esc(a.post_date_label)}</span>` : ""}</div>
+                    <div class="price-sub" title="${esc(srcLine)}">${esc(srcLine)}</div>
                   </td>
-                  <td class="num hide-mobile-act">
+                  <td class="num hide-mobile-act col-act">
                     <div class="row-actions" onclick="event.stopPropagation()">
                       ${zap ? `<a class="btn btn-sm btn-profit" href="${esc(zap)}" target="_blank" rel="noopener">${ico("message", 13)} Zap</a>` : ""}
                       ${!zap && link ? `<a class="btn btn-sm" href="${esc(link)}" target="_blank" rel="noopener">${ico("external", 13)} Abrir</a>` : ""}

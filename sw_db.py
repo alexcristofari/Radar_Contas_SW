@@ -1538,18 +1538,23 @@ def estimate_resale_margin(
 
         m_floor = lpair[0] * luci_srv
         m_ceil = lpair[1] * luci_srv
-        # Para 5+ LDs com Lúcifer: garante prêmio aditivo sobre o piso comum sem diluição pela média
+        # Para 5+ LDs com Lúcifer: garante prêmio aditivo sobre o piso comum com trava anti-clone
         if qtd >= 5:
             q_floor_common = compute_ld_quantity_floor(intl_offers, ns or "global", qtd, has_lucifer=False) if intl_offers else {"min_real_usd": None, "sample_count": 0}
-            common_anchor = (
-                float(q_floor_common["min_real_usd"])
-                if (q_floor_common.get("sample_count", 0) >= 3 and q_floor_common.get("min_real_usd"))
-                else float(pair[0]) * luci_srv
-            )
+            static_common = float(pair[0]) * luci_srv
+            if q_floor_common.get("sample_count", 0) >= 3 and q_floor_common.get("min_real_usd"):
+                raw_common = float(q_floor_common["min_real_usd"])
+                common_anchor = max(static_common * 0.72, min(static_common * 1.28, raw_common))
+                if ns == "europa" and intl_offers:
+                    gf = compute_ld_quantity_floor(intl_offers, "global", qtd, has_lucifer=False)
+                    if gf.get("sample_count", 0) >= 5 and gf.get("min_real_usd"):
+                        common_anchor = min(common_anchor, float(gf["min_real_usd"]) * 0.95)
+            else:
+                common_anchor = static_common
             add_prem = LUCIFER_ADDITIVE_PREMIUM.get(combo_v4, 95) * luci_srv
             add_floor = common_anchor + add_prem
             m_floor = max(m_floor, add_floor)
-            m_ceil = max(m_ceil, add_floor * 1.24)
+            m_ceil = max(m_ceil, add_floor * 1.22)
 
         m_mid = m_floor + (m_ceil - m_floor) * 0.55
         if rune_bonus > 1.0 or stage_adj != 0.0:

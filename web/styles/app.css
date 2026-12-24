@@ -471,7 +471,48 @@ input, select, textarea { caret-color: var(--accent-solid); font-family: inherit
 .roi-mid { color: var(--sem-gold); }
 .roi-warn { color: var(--sem-danger); }
 
-.row-actions { display: inline-flex; align-items: center; gap: 5px; justify-content: flex-end; }
+.row-actions { display: inline-flex; align-items: center; gap: 5px; justify-content: flex-end; flex-wrap: nowrap; }
+
+/* Opportunities table: fixed proportional desktop layout prevents horizontal clipping */
+.opp-table {
+  table-layout: fixed;
+  width: 100%;
+}
+.opp-table .col-ld { width: 31%; }
+.opp-table .col-price { width: 11%; }
+.opp-table .col-roi { width: 25%; }
+.opp-table .col-source { width: 21%; }
+.opp-table .col-act { width: 12%; }
+.opp-table .ld-line { max-width: 100%; }
+.opp-table .col-roi .roi-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  white-space: normal;
+  line-height: 1.25;
+}
+.opp-table .col-roi .price-sub {
+  white-space: normal;
+  line-height: 1.3;
+}
+.opp-table .col-source .src-time,
+.opp-table .col-source .price-sub {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.opp-table .col-source .src-time { font-weight: 500; font-size: 12.5px; }
+.opp-table .col-source .price-sub { font-size: 11.5px; }
+.data-table td .price-sub {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.opp-table td.col-roi .price-sub { max-width: none; }
+.opp-table td.col-source .price-sub { max-width: 100%; }
 .empty-state {
   padding: 36px 20px;
   text-align: center;
@@ -924,6 +965,12 @@ input, select, textarea { caret-color: var(--accent-solid); font-family: inherit
   .inv-metrics-grid, .inv-eval-tiers { grid-template-columns: 1fr; }
   .form-grid-4, .sim-grid, .popover-grid { grid-template-columns: 1fr; }
   .data-table th, .data-table td { padding: 8px 9px; }
+  .opp-table { table-layout: auto; }
+  .opp-table .col-ld,
+  .opp-table .col-price,
+  .opp-table .col-roi,
+  .opp-table .col-source,
+  .opp-table .col-act { width: auto; }
   .price-band-label { width: 100%; margin-right: 0; }
   .goal-hero { padding: 14px 15px; }
   .goal-hero-value { font-size: 20px; }
