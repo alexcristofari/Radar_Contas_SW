@@ -1298,6 +1298,25 @@ def compute_ld_quantity_floor(
         if len(filtered) >= 2:
             items = filtered
 
+    # Ignora loja propria (alez-store), clones de mesma conta e lixo ("no email", fusoes gratis)
+    junk_re = re.compile(r"\bno\s+email\b|\bveromos\b|\beirgar\b|\bfran\b|\bloren\b", re.I)
+    clean_items = [
+        x for x in items
+        if "alez-store" not in str(x[2].get("seller") or "").lower()
+        and not junk_re.search(str(x[2].get("title") or ""))
+    ]
+    if len(clean_items) >= 2:
+        items = clean_items
+
+    dedup_items: list[tuple[float, float, dict]] = []
+    for it in items:
+        p = it[0]
+        if any(abs(p - prev[0]) / max(1.0, prev[0]) < 0.08 and (it[2]["title"][:28].lower() == prev[2]["title"][:28].lower()) for prev in dedup_items):
+            continue
+        dedup_items.append(it)
+    if len(dedup_items) >= 2:
+        items = dedup_items
+
     prices = [x[0] for x in items]
     top_n = prices[:3] if len(prices) >= 3 else prices[:1]
     min_real = round(sum(top_n) / float(len(top_n)), 1)
@@ -1560,30 +1579,40 @@ def estimate_resale_margin(
         base_mid_usd = round(m_mid)
         base_ceil_usd = round(max(m_ceil, m_mid + 20))
 
-        # Blend equilibrado com concorrentes reais DE LÚCIFER (45% market / 55% modelo)
+        # Evita superestimar Lúcifer quando há poucos clones caros encalhados (ex.: US$ 700)
         if eff_n >= 3 and match_res.get("eld_p20"):
-            floor_usd = round(0.45 * match_res["eld_p15"] + 0.55 * base_floor_usd)
-            realistic_usd = round(0.45 * match_res["eld_p20"] + 0.55 * base_mid_usd)
-            ceil_usd = round(0.45 * match_res["eld_p35"] + 0.55 * base_ceil_usd)
-            # Evita superestimar Lúcifer muito acima do quartil real (1.20x P25)
-            cap_luci = round(float(match_res["eld_p25"]) * 1.20)
+            floor_usd = round(0.35 * match_res["eld_p15"] + 0.65 * base_floor_usd)
+            realistic_usd = round(0.35 * match_res["eld_p20"] + 0.65 * base_mid_usd)
+            ceil_usd = round(0.35 * match_res["eld_p35"] + 0.65 * base_ceil_usd)
+            cap_luci = round(min(float(match_res["eld_p25"]) * 1.15, float(base_ceil_usd) * 1.15))
             if combo_v4 == "ss":
-                # Protege piso validado por venda real (#5 = US$ 399 em 3LD Luci+Neph Global)
                 min_ss = round(base_floor_usd * 0.90)
-                realistic_usd = max(min_ss, min(realistic_usd, max(cap_luci, round(base_ceil_usd * 1.02))))
+                realistic_usd = max(min_ss, min(realistic_usd, round(base_ceil_usd * 1.05)))
             else:
                 realistic_usd = min(realistic_usd, max(cap_luci, base_floor_usd))
+            ceil_usd = min(ceil_usd, round(max(realistic_usd + 25, base_ceil_usd * 1.18)))
         else:
             floor_usd, realistic_usd, ceil_usd = base_floor_usd, base_mid_usd, base_ceil_usd
 
-        qty_floor_anchor = round(float(q_floor["min_real_usd"])) if (q_floor["sample_count"] >= 2 and q_floor["min_real_usd"]) else base_floor_usd
+        if q_floor["sample_count"] >= 3 and q_floor["min_real_usd"]:
+            lo_q = round(base_floor_usd * 0.65)
+            hi_q = round(base_ceil_usd * 1.25)
+            qty_floor_anchor = max(lo_q, min(hi_q, round(float(q_floor["min_real_usd"]))))
+        else:
+            qty_floor_anchor = base_floor_usd
     else:
         # ====== CAMINHO A: CONTAS SEM LÚCIFER (GIRO REALISTA + TRAVA ANTI-INFLAÇÃO) ======
-        floor_anchor_usd = (
-            float(q_floor["min_real_usd"])
-            if (q_floor["sample_count"] >= 3 and q_floor["min_real_usd"])
-            else float(pair[0]) * srv_factor
-        )
+        static_anchor = float(pair[0]) * srv_factor
+        if q_floor["sample_count"] >= 3 and q_floor["min_real_usd"]:
+            raw_anchor = float(q_floor["min_real_usd"])
+            # Protege contra clones caros (ex.: Europa 7LD US$ 809) e starters lixo sem email (ex.: 3LD US$ 34)
+            floor_anchor_usd = max(static_anchor * 0.72, min(static_anchor * 1.28, raw_anchor))
+            if ns == "europa" and intl_offers:
+                gf = compute_ld_quantity_floor(intl_offers, "global", qtd, has_lucifer=False)
+                if gf["sample_count"] >= 5 and gf["min_real_usd"]:
+                    floor_anchor_usd = min(floor_anchor_usd, float(gf["min_real_usd"]) * 0.95)
+        else:
+            floor_anchor_usd = static_anchor
         if is_anon or ld_quality < 0.70:
             floor_mult, mid_mult, cap_mult = 0.92, 0.98, 1.05
         elif ld_quality < 1.05:
