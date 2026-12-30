@@ -140,6 +140,9 @@ function sortAccounts(list, st) {
       if (fa !== fb) return fa ? -1 : 1;
       return numOrInf(b.g2g_profit_mid, true) - numOrInf(a.g2g_profit_mid, true);
     }
+    if (st.sort === "buyer_match") {
+      return (numOrInf(b.buyer_match, true) - numOrInf(a.buyer_match, true)) || (numOrInf(b.g2g_profit_mid, true) - numOrInf(a.g2g_profit_mid, true));
+    }
     if (st.sort === "price_asc") {
       return (a.foreign - b.foreign) || numOrInf(a.preco_brl) - numOrInf(b.preco_brl);
     }
@@ -162,6 +165,7 @@ function renderStatusTags(a) {
     const daysOld = Math.max(2, Math.round(a.last_seen_hours_ago / 24));
     tags.push(`<span class="tag ${a.last_seen_hours_ago >= 96 ? "tag-danger" : ""}">Antiga (${daysOld}d)</span>`);
   }
+  if (a.buyer_match != null && a.buyer_match >= 75) tags.push(`<span class="tag tag-profit">DNA ${a.buyer_match}%</span>`);
   if (a.is_latam) tags.push('<span class="tag">LATAM</span>');
   return tags.join("");
 }
@@ -209,6 +213,7 @@ export function renderOpportunities(root, payload, st, searchQuery, handlers) {
         <select id="opp-sort" class="pill" style="border-radius:8px;padding:0 10px" aria-label="Ordenação">
           <option value="recent" ${st.sort === "recent" ? "selected" : ""}>Ordem: Mais Recentes</option>
           <option value="roi_combo" ${st.sort === "roi_combo" ? "selected" : ""}>Ordem: Melhor ROI + Lucro</option>
+          <option value="buyer_match" ${st.sort === "buyer_match" ? "selected" : ""}>Ordem: Match com Meu Perfil (DNA)</option>
           <option value="roi_desc" ${st.sort === "roi_desc" ? "selected" : ""}>Ordem: Maior ROI (%)</option>
           <option value="profit_desc" ${st.sort === "profit_desc" ? "selected" : ""}>Ordem: Maior Lucro Est.</option>
           <option value="prio" ${st.sort === "prio" ? "selected" : ""}>Ordem: Prioridade</option>
@@ -312,6 +317,7 @@ export function renderOpportunities(root, payload, st, searchQuery, handlers) {
         <table class="data-table opp-table">
           <thead>
             <tr>
+              <th class="col-star" title="Em Análise">${ico("star", 13)}</th>
               <th class="col-ld">Conta &amp; LDs</th>
               <th class="num col-price">Preço BR</th>
               <th class="col-roi">Lucro &amp; ROI Est.</th>
@@ -327,8 +333,12 @@ export function renderOpportunities(root, payload, st, searchQuery, handlers) {
               const priceMain = a.foreign ? esc(a.obs_preco || "USD/Gringo") : fmtBRL(a.preco_brl);
               const priceSub = !a.foreign && a.r_por_ld != null ? `${fmtBRL(a.r_por_ld)}/LD` : (a.obs_preco && !a.is_latam ? esc(a.obs_preco) : "");
               const srcLine = `${shortOrigin(a.origens || "—")}${a.vendedores ? ` • ${String(a.vendedores).slice(0, 22)}` : ""}`;
+              const isWatch = Boolean(a.in_watchlist);
               return `
                 <tr class="clickable" data-aid="${a.id}">
+                  <td class="col-star" onclick="event.stopPropagation()">
+                    <button class="star-btn ${isWatch ? "active" : ""}" data-star-aid="${a.id}" type="button" title="${isWatch ? "Remover de Em Análise" : "Marcar em Em Análise"}" aria-label="${isWatch ? "Remover de Em Análise" : "Marcar em Em Análise"}">${ico(isWatch ? "starFill" : "star", 15)}</button>
+                  </td>
                   <td class="col-ld">
                     <div class="meta-row">${renderStatusTags(a)}</div>
                     <div class="ld-line">${esc(a.lds_texto || "—")}</div>
@@ -351,7 +361,7 @@ export function renderOpportunities(root, payload, st, searchQuery, handlers) {
                   </td>
                 </tr>
               `;
-            }).join("") : `<tr><td colspan="5"><div class="empty-state">Nenhuma conta encontrada nessa janela/filtro. Tente ampliar o período ou limpar filtros avançados.</div></td></tr>`}
+            }).join("") : `<tr><td colspan="6"><div class="empty-state">Nenhuma conta encontrada nessa janela/filtro. Tente ampliar o período ou limpar filtros avançados.</div></td></tr>`}
           </tbody>
         </table>
       </div>
@@ -360,6 +370,12 @@ export function renderOpportunities(root, payload, st, searchQuery, handlers) {
 
   root.querySelectorAll("tr[data-aid]").forEach(tr => {
     tr.onclick = () => handlers.onOpenAccount(Number(tr.dataset.aid));
+  });
+  root.querySelectorAll("[data-star-aid]").forEach(btn => {
+    btn.onclick = e => {
+      e.stopPropagation();
+      if (handlers.onToggleWatchlist) handlers.onToggleWatchlist(Number(btn.dataset.starAid));
+    };
   });
   root.querySelectorAll("[data-preset]").forEach(b => {
     b.onclick = () => { applyPreset(st, b.dataset.preset); handlers.rerender(); };

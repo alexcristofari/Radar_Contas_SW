@@ -1094,6 +1094,12 @@ def build_dashboard_payload(conn) -> dict:
     rows = conn.execute("SELECT * FROM anuncios WHERE status IN ('ativo', 'vendido', 'expirado') ORDER BY id DESC").fetchall()
 
     now_dt = datetime.now()
+    import sw_watchlist
+    buyer_profile = sw_watchlist.compute_buyer_profile(conn)
+    watchlist_items = sw_watchlist.list_watchlist(conn, fx_rates=fx_rates)
+    watchlist_ids = [int(w["anuncio_id"]) for w in watchlist_items if w.get("anuncio_id")]
+    watchlist_id_set = set(watchlist_ids)
+
     accounts = []
     urgent_cnt = bargain_cnt = brl_cnt = focus_cnt = added_24h_cnt = roi_hot_cnt = roi_pos_cnt = active_cnt = sold_cnt = expired_cnt = 0
     for row in rows:
@@ -1193,6 +1199,8 @@ def build_dashboard_payload(conn) -> dict:
             "g2g_ld_quality": g2g.get("ld_quality_score") if g2g else None,
             "g2g_comps_count": g2g.get("comps_count") if g2g else 0,
             "g2g_qty_floor_usd": g2g.get("qty_floor_usd") if g2g else None,
+            "buyer_match": sw_watchlist.score_account_buyer_match(d, g2g, buyer_profile)["score"],
+            "in_watchlist": (aid in watchlist_id_set),
             "swift_base100": g2g.get("swift_base100") if g2g else None,
             "collab_orig_count": g2g.get("collab_orig_count") if g2g else 0,
             "g2g_tip": g2g["discord_txt"].replace("**", "").replace("\n", " • ") if g2g else "",
@@ -1244,6 +1252,9 @@ def build_dashboard_payload(conn) -> dict:
         "inventory": sw_db.list_inventory(conn, fx_rates=fx_rates),
         "inventory_summary": sw_db.compute_inventory_summary(conn, fx_rates=fx_rates),
         "inventory_evals": sw_db.list_inventory_evals(conn),
+        "watchlist": watchlist_items,
+        "watchlist_ids": watchlist_ids,
+        "buyer_profile": buyer_profile,
         "market_floors_intl": sw_db.list_market_floors(conn),
         "market_floors_meta": {
             "last_run": sw_db.get_meta(conn, "market_floors_last_run"),

@@ -55,6 +55,11 @@
     "aliases": "zerath"
   },
   {
+    "ld": "51LV3R",
+    "tier": "S",
+    "aliases": "51lv3r,s1lv3r,light hacker,hacker light,hacker luz"
+  },
+  {
     "ld": "Dark Stark",
     "tier": "S",
     "aliases": "dark stark,stark dark,stark dark collab"
@@ -93,6 +98,11 @@
     "ld": "Kovarci",
     "tier": "S",
     "aliases": "kovarci"
+  },
+  {
+    "ld": "Laima",
+    "tier": "S",
+    "aliases": "laima"
   },
   {
     "ld": "N1X",
@@ -415,11 +425,6 @@
     "aliases": "jessica,jéssica"
   },
   {
-    "ld": "Laima",
-    "tier": "B",
-    "aliases": "laima"
-  },
-  {
     "ld": "Lars",
     "tier": "B",
     "aliases": "lars"
@@ -483,6 +488,11 @@
     "ld": "Theonia",
     "tier": "B",
     "aliases": "theonia"
+  },
+  {
+    "ld": "Trix",
+    "tier": "B",
+    "aliases": "trix,yennefer dark,dark yennefer,yennefer dark (versao sw),yennefer dark sw,dark yennefer sw"
   },
   {
     "ld": "Vivachel",

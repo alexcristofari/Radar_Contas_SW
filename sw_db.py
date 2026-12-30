@@ -164,8 +164,14 @@ def to_int(val) -> int | None:
 
 def get_connection(db_path: Path) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=30.0)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 30000")
+    try:
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA synchronous = NORMAL")
+    except Exception:
+        pass
     conn.execute("PRAGMA foreign_keys = ON")
     init_schema(conn)
     return conn
@@ -277,6 +283,39 @@ def init_schema(conn: sqlite3.Connection) -> None:
             model TEXT DEFAULT '',
             result_json TEXT NOT NULL,
             created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS watchlist (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            anuncio_id INTEGER UNIQUE,
+            titulo TEXT DEFAULT '',
+            servidor TEXT DEFAULT 'Global',
+            qtd_lds INTEGER,
+            tem_lucifer INTEGER DEFAULT 0,
+            lds_texto TEXT DEFAULT '',
+            lds_canonicos TEXT DEFAULT '[]',
+            preco_pedido_brl REAL,
+            preco_negociado_brl REAL,
+            mid_incluso INTEGER DEFAULT 0,
+            rank_arena TEXT DEFAULT '',
+            rank_rta TEXT DEFAULT '',
+            rank_siege TEXT DEFAULT '',
+            swift_max INTEGER,
+            vio_max INTEGER,
+            despair_max INTEGER,
+            tem_leo INTEGER DEFAULT 0,
+            devilmons INTEGER,
+            cristais INTEGER,
+            estagio TEXT DEFAULT 'Mid',
+            vendedor TEXT DEFAULT '',
+            link TEXT DEFAULT '',
+            origem TEXT DEFAULT '',
+            status TEXT DEFAULT 'avaliando',
+            motivo_descarte TEXT DEFAULT '',
+            notas TEXT DEFAULT '',
+            deep_scan_json TEXT DEFAULT '',
+            deep_scan_at TEXT DEFAULT '',
+            criado_em TEXT DEFAULT '',
+            atualizado_em TEXT DEFAULT ''
         );
         CREATE TABLE IF NOT EXISTS market_floors_intl (
             plataforma TEXT NOT NULL,
@@ -906,7 +945,7 @@ LUCIFER_S_PARTNERS = {
     "Veronica", "Nicki", "Yeonhong", "Julianne", "Kovarci", "Giselle",
     "Talisman", "Sylvia", "Pontos", "Wolyung", "51LV3R", "Trinity",
     "N1X", "Velaska", "Dark Stark", "Frieren Dark", "Frieren Light",
-    "Gandalf Light", "Gandalf Dark", "Kassandra Dark",
+    "Gandalf Light", "Gandalf Dark", "Kassandra Dark", "Laima", "Kiara",
 }
 GOD_TIER_LUCIFER_MEGA = LUCIFER_SS_PARTNERS | LUCIFER_SPLUS_PARTNERS
 GOD_TIER_LUCIFER_HIGH = LUCIFER_S_PARTNERS
@@ -963,6 +1002,8 @@ _COMBO_TEXT_ALIASES: list[tuple[re.Pattern, str]] = [
     (re.compile(r"\bfrieren\s*light\b|\blight\s*frieren\b"), "Frieren Light"),
     (re.compile(r"\bgandalf\s*light\b|\blight\s*gandalf\b"), "Gandalf Light"),
     (re.compile(r"\bgandalf\s*dark\b|\bdark\s*gandalf\b"), "Gandalf Dark"),
+    (re.compile(r"\blaima\b"), "Laima"),
+    (re.compile(r"\bkiara\b"), "Kiara"),
 ]
 
 
@@ -1091,7 +1132,8 @@ LD_MARKET_WEIGHT: dict[str, float] = {
     "Berghild": 1.30, "Narsha": 1.30, "Valantis": 1.30, "Kiki": 1.25,
     "Shun": 1.25, "Ongyouki": 1.25, "Akroma": 1.25, "Cadiz": 1.25,
     "Eleanor": 1.25, "Douman": 1.25, "Shan": 1.25, "Seimei": 1.25,
-    "Craig": 1.25, "Audrey": 1.20, "Kiara": 1.20, "Herteit": 1.20,
+    "Craig": 1.25, "Audrey": 1.20, "Kiara": 1.45, "Herteit": 1.20,
+    "Laima": 1.85, "Trix": 0.75,
     "Mi Ying": 1.20, "Woonsa": 1.20, "Zeratu": 1.20, "Nigong": 1.15,
     "Elenoa": 1.15, "Daniel": 1.10, "Vancliffe": 1.05, "Destiny": 1.05,
     "Gojo Light": 1.25, "Gojo Dark": 1.20, "Tanjiro Light": 1.20,
@@ -1104,7 +1146,7 @@ LD_MARKET_WEIGHT: dict[str, float] = {
 }
 LD_SPEED_LEAD_BONUS: dict[str, float] = {
     "51LV3R": 0.45, "Trinity": 0.40, "Nephthys": 0.35, "Wedjat": 0.35,
-    "Pontos": 0.30, "Wolyung": 0.30, "Sylvia": 0.30, "Han": 0.25,
+    "Pontos": 0.30, "Wolyung": 0.30, "Sylvia": 0.30, "Kiara": 0.30, "Han": 0.25,
 }
 _ORIGINAL_COLLAB_RE = re.compile(r"\(\s*collab\s*\)|\bcollab\b", re.I)
 _SW_VERSION_RE = re.compile(r"\(\s*sw\s*\)|\bvers[aã]o\s+sw\b|\bsw\s+version\b", re.I)
@@ -2824,6 +2866,31 @@ def clean_ld_market_value_v4_once(conn: sqlite3.Connection, force: bool = False)
     return removed
 
 
+def sync_tiers_v5_once(conn: sqlite3.Connection, force: bool = False) -> int:
+    """Sincronização one-shot v5 (Laima S, 51LV3R S, Trix/Yennefer Dark B, Kiara Speed Lead)."""
+    global _JSON_TIER_MAP_CACHE
+    if not force and get_meta(conn, "tiers_v5_synced") == "done":
+        return 0
+    _JSON_TIER_MAP_CACHE = None
+    tiers_json = Path(__file__).resolve().parent / "tiers_ld.json"
+    if tiers_json.exists():
+        sync_tiers_from_json(conn, tiers_json)
+    conn.execute("DELETE FROM ld_market_value WHERE ld_canonico NOT IN (SELECT ld_canonico FROM tier_lds)")
+    rows = conn.execute("SELECT ld_canonico, tier FROM tier_lds").fetchall()
+    for r in rows:
+        conn.execute(
+            "INSERT OR IGNORE INTO ld_market_value (ld_canonico, tier_atual) VALUES (?, ?)",
+            (r["ld_canonico"], r["tier"]),
+        )
+        conn.execute(
+            "UPDATE ld_market_value SET tier_atual=?, tier_sugerido=CASE WHEN ? IN ('SSS','SS','S+') THEN '' ELSE tier_sugerido END WHERE ld_canonico=?",
+            (r["tier"], r["tier"], r["ld_canonico"]),
+        )
+    set_meta(conn, "tiers_v5_synced", "done")
+    conn.commit()
+    return len(rows)
+
+
 def cleanup_legacy_bad_rows(conn: sqlite3.Connection, force: bool = False) -> dict:
     """Limpeza one-shot de linhas legadas corrompidas e migração de expiradas para vendidas (sem repost)."""
     migrated_sold = migrate_expired_to_sold(conn, force=force)
@@ -2831,8 +2898,9 @@ def cleanup_legacy_bad_rows(conn: sqlite3.Connection, force: bool = False) -> di
     backfilled_dates = backfill_real_post_dates_and_fixes(conn, force=force)
     tiers_v4_n = sync_tiers_v4_once(conn, force=force)
     lmv_removed = clean_ld_market_value_v4_once(conn, force=force)
+    tiers_v5_n = sync_tiers_v5_once(conn, force=force)
     if not force and get_meta(conn, "cleanup_legacy_v2") == "done":
-        tot = migrated_sold + archived_fb_old + backfilled_dates + (1 if tiers_v4_n > 0 else 0) + (1 if lmv_removed > 0 else 0)
+        tot = migrated_sold + archived_fb_old + backfilled_dates + (1 if tiers_v4_n > 0 else 0) + (1 if lmv_removed > 0 else 0) + (1 if tiers_v5_n > 0 else 0)
         return {
             "skipped": tot == 0,
             "ignored_ineligible": 0,
@@ -2844,6 +2912,7 @@ def cleanup_legacy_bad_rows(conn: sqlite3.Connection, force: bool = False) -> di
             "backfilled_dates": backfilled_dates,
             "tiers_v4_synced": tiers_v4_n,
             "lmv_removed": lmv_removed,
+            "tiers_v5_synced": tiers_v5_n,
             "total_changed": tot,
         }
 

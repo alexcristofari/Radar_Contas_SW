@@ -478,11 +478,60 @@ input, select, textarea { caret-color: var(--accent-solid); font-family: inherit
   table-layout: fixed;
   width: 100%;
 }
-.opp-table .col-ld { width: 31%; }
+.opp-table .col-star { width: 4%; text-align: center; padding-left: 8px; padding-right: 4px; }
+.opp-table .col-ld { width: 29%; }
 .opp-table .col-price { width: 11%; }
 .opp-table .col-roi { width: 25%; }
-.opp-table .col-source { width: 21%; }
+.opp-table .col-source { width: 19%; }
 .opp-table .col-act { width: 12%; }
+.star-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 120ms ease, background 120ms ease, border-color 120ms ease;
+}
+.star-btn:hover { background: var(--bg-elevated); color: var(--sem-gold); border-color: var(--border); }
+.star-btn.active { color: var(--sem-gold); background: var(--sem-gold-bg); border-color: rgba(245, 185, 66, 0.35); }
+
+/* Watchlist ("Em Análise") cards */
+.watch-list { display: flex; flex-direction: column; gap: 12px; }
+.watch-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.watch-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; }
+.watch-warn {
+  font-size: 12px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: var(--sem-gold-bg);
+  border: 1px solid rgba(245, 185, 66, 0.38);
+  color: var(--sem-gold);
+}
+.watch-canela {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: rgba(52, 211, 153, 0.08);
+  border: 1px solid rgba(52, 211, 153, 0.28);
+  color: var(--text-secondary);
+}
+.watch-canela strong { color: var(--text-primary); }
+.watch-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.watch-deep-block {
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
 .opp-table .ld-line { max-width: 100%; }
 .opp-table .col-roi .roi-main {
   display: flex;
@@ -966,6 +1015,7 @@ input, select, textarea { caret-color: var(--accent-solid); font-family: inherit
   .form-grid-4, .sim-grid, .popover-grid { grid-template-columns: 1fr; }
   .data-table th, .data-table td { padding: 8px 9px; }
   .opp-table { table-layout: auto; }
+  .opp-table .col-star,
   .opp-table .col-ld,
   .opp-table .col-price,
   .opp-table .col-roi,

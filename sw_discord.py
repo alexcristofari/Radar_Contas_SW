@@ -75,9 +75,15 @@ def evaluate_sniper_ping(row: dict, g2g: dict | None, alert: dict) -> tuple[bool
     if srv_norm == "" and len(canon_lds) == 0:
         return False, ""
 
-    # Ignora posts velhos (> 24h) se a data absoluta for parseável
+    # Queda de preço recente permite alertar mesmo que o post original seja > 24h
+    obs_low = sw_db.strip_accents(str(row.get("obs_preco") or "")).lower()
+    p_ini = sw_db.to_num(row.get("preco_inicial_brl"))
+    is_recent_drop = ("baixou de" in obs_low) or (p_ini is not None and p_now < p_ini * 0.96)
+    seen_dt = sw_db._parse_dt(str(row.get("ultima_vez_visto") or ""))
+    seen_fresh = (seen_dt != datetime.min and ((datetime.now() - seen_dt).total_seconds() / 3600.0) <= 24.0)
+
     dp_raw = str(row.get("data_post") or "").strip()
-    if dp_raw:
+    if dp_raw and not (is_recent_drop and seen_fresh):
         dp_dt = sw_db._parse_dt(dp_raw)
         if dp_dt != datetime.min:
             age_h = (datetime.now() - dp_dt).total_seconds() / 3600.0
@@ -93,20 +99,44 @@ def evaluate_sniper_ping(row: dict, g2g: dict | None, alert: dict) -> tuple[bool
     luci = bool(row.get("tem_lucifer"))
     qtd = sw_db.to_int(row.get("qtd_lds")) or len(canon_lds)
     qtd_tier_s = sw_db.to_int(row.get("qtd_tier_s")) or 0
+    combo_v4, _ = sw_db.detect_lucifer_combo_v4(row) if luci else ("", [])
 
     if profit_mid is None or profit_min is None:
         return False, ""
 
-    # Tier 1: Combo God-Tier com Lúcifer (permite confiança >= 75)
-    if combo_tier == "mega" and conf_score >= 75 and profit_mid >= 500 and profit_min >= 200 and roi_mid >= 80:
+    # Tier 1A: Combo raro God-Tier com Lúcifer (SS/S+, mesmo com poucos comps na Eldorado)
+    if (
+        srv_norm in ("global", "europa")
+        and luci
+        and (combo_v4 in ("ss", "splus") or combo_tier == "mega")
+        and p_now <= 750
+        and conf_score >= 60
+        and profit_mid >= 500
+        and profit_min >= 200
+        and roi_mid >= 80
+    ):
         return True, alert.get("mention") or "@everyone 👑🔥 COMBO GOD-TIER SNIPER!"
 
-    # Demais snipers exigem ALTA CONFIANÇA (compra cega) + piso forte
+    # Tier 1B: DNA Lúcifer 4+LDs (Global <= R$600 / Europa <= R$480) — ex.: #8, #10, #12
+    max_luci_brl = 600 if srv_norm == "global" else 480
+    if (
+        srv_norm in ("global", "europa")
+        and luci
+        and qtd >= 4
+        and p_now <= max_luci_brl
+        and conf_score >= 65
+        and profit_mid >= 450
+        and profit_min >= 180
+        and roi_mid >= 80
+    ):
+        return True, alert.get("mention") or "@everyone 🎯🔥 DNA LÚCIFER 4+LD SNIPER!"
+
+    # Demais snipers exigem ALTA CONFIANÇA + piso forte
     if conf_level != "alta":
         return False, ""
 
-    # Tier 2: Lúcifer 3+ LDs ou Foco 5–8+ LDs Global/EU
-    if ((luci and qtd >= 3) or qtd >= 5) and profit_mid >= 600 and roi_mid >= 95 and profit_min >= 250:
+    # Tier 2: Foco 5–8+ LDs Global/EU
+    if qtd >= 5 and profit_mid >= 550 and roi_mid >= 90 and profit_min >= 220:
         return True, alert.get("mention") or "@everyone 🎯🔥 SNIPER ALTA CONFIANÇA!"
 
     # Tier 3: 4 LDs Global/EU premium com desconto agressivo
@@ -114,6 +144,35 @@ def evaluate_sniper_ping(row: dict, g2g: dict | None, alert: dict) -> tuple[bool
         return True, alert.get("mention") or "@everyone 💎🔥 4LD PREMIUM SNIPER!"
 
     return False, ""
+
+
+def _quick_eldorado_comps_for_discord(row: dict) -> list[dict]:
+    """Pré-checagem rápida ao vivo (1 query, máx 6s) antes de enviar ping @everyone no Discord."""
+    try:
+        import sw_market_floor
+        srv_n = sw_db.norm_server(str(row.get("servidor") or ""))
+        srv_q = "Europe" if srv_n == "europa" else "Global"
+        qtd = sw_db.to_int(row.get("qtd_lds")) or 4
+        luci = bool(row.get("tem_lucifer"))
+        q = f"{qtd}LD Lucifer" if luci else f"{srv_q} {qtd}LD"
+        data = sw_market_floor._eldorado_get_json({
+            "gameId": 29, "category": "Account", "searchQuery": q,
+            "offerSortingCriterion": "Price", "isAscending": "true",
+            "pageSize": 25, "pageIndex": 1,
+        })
+        by_id: dict[str, dict] = {}
+        sw_market_floor._consume_eldorado_results(data.get("results") or [], by_id)
+        matches = [
+            o for o in by_id.values()
+            if sw_db.norm_server(str(o.get("servidor") or "")) == srv_n
+            and "alez-store" not in str(o.get("seller") or "").lower()
+            and abs((sw_db.to_int(o.get("qtd_lds")) or 0) - qtd) <= 1
+            and ((("lucifer" in o["title"].lower()) or ("light demon" in o["title"].lower())) == luci)
+        ]
+        matches.sort(key=lambda x: float(x["price_usd"]))
+        return matches[:2]
+    except Exception:
+        return []
 
 
 def _build_whatsapp_quick_link(row: dict) -> str:
@@ -199,6 +258,19 @@ def build_embed(
         desc_lines.append(
             f"🎯 Confiança: **{str(g2g.get('confidence_level') or 'baixa').upper()} ({g2g.get('confidence_score') or 0}%)** • {g2g.get('comps_count') or 0} comps reais"
         )
+    try:
+        import sw_watchlist
+        dna = sw_watchlist.score_account_buyer_match(row, g2g, None)
+        if dna.get("score") is not None:
+            desc_lines.append(f"🧬 **Match com seu DNA: {dna['score']}%** ({', '.join(dna.get('reasons') or [])})")
+    except Exception:
+        pass
+    if is_sniper:
+        live_c = _quick_eldorado_comps_for_discord(row)
+        if live_c:
+            c_txt = " | ".join(f"[US$ {round(c['price_usd'])} ({c['qtd_lds']}LD)]({c['url']})" for c in live_c if c.get("url"))
+            if c_txt:
+                desc_lines.append(f"🔎 Eldorado ao vivo agora: {c_txt}")
     wa_url = _build_whatsapp_quick_link(row)
     if wa_url:
         desc_lines.append(f"[⚡ Chamar no WhatsApp (PIX + mid)]({wa_url})")

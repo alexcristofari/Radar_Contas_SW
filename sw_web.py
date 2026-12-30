@@ -276,6 +276,10 @@ class RadarWebHandler(BaseHTTPRequestHandler):
             "/api/inventory/sell",
             "/api/inventory/delete",
             "/api/inventory/price-check",
+            "/api/watchlist/toggle",
+            "/api/watchlist/save",
+            "/api/watchlist/deep-scan",
+            "/api/watchlist/delete",
         )
         if path not in allowed_posts:
             self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
@@ -519,7 +523,7 @@ class RadarWebHandler(BaseHTTPRequestHandler):
                 return
             ld_name = str(body.get("ld_canonico") or "").strip()
             new_tier = str(body.get("new_tier") or "").strip().upper()
-            if not ld_name or new_tier not in ("S", "A", "B", "C"):
+            if not ld_name or new_tier not in ("SSS", "SS", "S+", "S", "A", "B", "C"):
                 self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_tier_request"})
                 return
             conn = sw_db.get_connection(DB_PATH)
@@ -563,6 +567,76 @@ class RadarWebHandler(BaseHTTPRequestHandler):
             finally:
                 conn.close()
             return
+
+        if path.startswith("/api/watchlist/"):
+            import sw_watchlist
+            conn = sw_db.get_connection(DB_PATH)
+            try:
+                fx = sw_db.get_fx_rates(conn)
+                if path == "/api/watchlist/toggle":
+                    aid = sw_db.to_int(body.get("anuncio_id") or body.get("id"))
+                    if not aid or aid <= 0:
+                        self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_anuncio_id"})
+                        return
+                    res = sw_watchlist.toggle_watchlist_from_anuncio(conn, aid)
+                    sw_html.export_html(conn, HTML_PATH)
+                    self._send_json(HTTPStatus.OK, {
+                        "ok": True,
+                        "action": res["action"],
+                        "item": res["item"],
+                        "items": sw_watchlist.list_watchlist(conn, fx_rates=fx),
+                        "watchlist_ids": sw_watchlist.list_watchlist_anuncio_ids(conn),
+                        "buyer_profile": sw_watchlist.compute_buyer_profile(conn),
+                    })
+                    return
+
+                if path == "/api/watchlist/save":
+                    item = sw_watchlist.upsert_watchlist_item(conn, body)
+                    sw_html.export_html(conn, HTML_PATH)
+                    self._send_json(HTTPStatus.OK, {
+                        "ok": True,
+                        "item": item,
+                        "items": sw_watchlist.list_watchlist(conn, fx_rates=fx),
+                        "watchlist_ids": sw_watchlist.list_watchlist_anuncio_ids(conn),
+                        "buyer_profile": sw_watchlist.compute_buyer_profile(conn),
+                    })
+                    return
+
+                wid = sw_db.to_int(body.get("id"))
+                if not wid or wid <= 0:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_id"})
+                    return
+
+                if path == "/api/watchlist/deep-scan":
+                    item = sw_watchlist.run_deep_scan_for_watchlist(conn, wid)
+                    sw_html.export_html(conn, HTML_PATH)
+                    self._send_json(HTTPStatus.OK, {
+                        "ok": True,
+                        "item": item,
+                        "items": sw_watchlist.list_watchlist(conn, fx_rates=fx),
+                        "watchlist_ids": sw_watchlist.list_watchlist_anuncio_ids(conn),
+                        "buyer_profile": sw_watchlist.compute_buyer_profile(conn),
+                    })
+                    return
+
+                # /api/watchlist/delete
+                if not sw_watchlist.delete_watchlist_item(conn, wid):
+                    self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found"})
+                    return
+                sw_html.export_html(conn, HTML_PATH)
+                self._send_json(HTTPStatus.OK, {
+                    "ok": True,
+                    "id": wid,
+                    "items": sw_watchlist.list_watchlist(conn, fx_rates=fx),
+                    "watchlist_ids": sw_watchlist.list_watchlist_anuncio_ids(conn),
+                    "buyer_profile": sw_watchlist.compute_buyer_profile(conn),
+                })
+                return
+            except ValueError as ve:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(ve)})
+                return
+            finally:
+                conn.close()
 
         if path.startswith("/api/inventory/"):
             conn = sw_db.get_connection(DB_PATH)
@@ -746,6 +820,24 @@ class RadarWebHandler(BaseHTTPRequestHandler):
         if path == "/status":
             payload = json.dumps(_read_status(), ensure_ascii=False, indent=2).encode("utf-8")
             self._send_bytes(payload, "application/json; charset=utf-8")
+            return
+
+        if path == "/api/watchlist":
+            if not DB_PATH.exists():
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "db_missing"})
+                return
+            import sw_watchlist
+            conn = sw_db.get_connection(DB_PATH)
+            try:
+                fx = sw_db.get_fx_rates(conn)
+                self._send_json(HTTPStatus.OK, {
+                    "ok": True,
+                    "items": sw_watchlist.list_watchlist(conn, fx_rates=fx),
+                    "watchlist_ids": sw_watchlist.list_watchlist_anuncio_ids(conn),
+                    "buyer_profile": sw_watchlist.compute_buyer_profile(conn),
+                })
+            finally:
+                conn.close()
             return
 
         if path == "/api/inventory":

@@ -3,6 +3,7 @@ import { apiJson, esc, showToast } from "./api.js";
 import { ico } from "./icons.js";
 import { closeDrawer, initDrawer, openAccountDrawer, openAdGeneratorDrawer } from "./components/drawer.js";
 import { createOppState, renderOpportunities } from "./views/opportunities.js";
+import { renderWatchlistView } from "./views/watchlist.js";
 import { renderInventoryView } from "./views/inventory.js";
 import { renderMarketView } from "./views/market.js";
 import { renderSystemView } from "./views/system.js";
@@ -12,6 +13,7 @@ const appState = {
   search: "",
   payload: null,
   opp: createOppState(),
+  watch: { showManual: false, editId: null, scanningId: null, filterStatus: "active" },
   inv: { showForm: false, editId: null, sellId: null, preset: null, expandedCompsId: null },
   market: { subTab: "ld", srvTab: "Global", floorSrv: "Global", metaSort: "valor_score", metaFilter: "all", expandedFloorKey: null, showManualPa: false },
 };
@@ -32,7 +34,10 @@ function updateChrome() {
   if (!p) return;
   const k = p.kpis || {};
   const inv = p.inventory_summary || {};
+  const watchActive = (p.watchlist || []).filter(w => w.status === "avaliando" || w.status === "negociando").length;
   document.getElementById("nav-cnt-opp").textContent = String(k.total ?? 0);
+  const wBadge = document.getElementById("nav-cnt-watch");
+  if (wBadge) wBadge.textContent = String(watchActive);
   document.getElementById("nav-cnt-inv").textContent = String(inv.em_estoque ?? 0);
   document.getElementById("nav-cnt-sold").textContent = String(k.vendidas ?? 0);
   document.getElementById("nav-cnt-quar").textContent = String((p.quarantine || []).length);
@@ -58,6 +63,41 @@ function renderActiveView() {
     refresh: () => loadDashboard(false),
     onOpenAccount: id => openAccountDrawer(id),
     onOpenAdGen: item => openAdGeneratorDrawer(item),
+    onToggleWatchlist: async aid => {
+      try {
+        const res = await apiJson("/api/watchlist/toggle", "POST", { anuncio_id: aid });
+        if (appState.payload) {
+          appState.payload.watchlist = res.items || [];
+          appState.payload.watchlist_ids = res.watchlist_ids || [];
+          appState.payload.buyer_profile = res.buyer_profile || appState.payload.buyer_profile;
+          const idSet = new Set(appState.payload.watchlist_ids);
+          for (const a of (appState.payload.accounts || [])) {
+            a.in_watchlist = idSet.has(a.id);
+          }
+        }
+        showToast(res.action === "added" ? "Adicionada em Em Análise!" : "Removida de Em Análise.");
+        renderActiveView();
+      } catch (err) {
+        showToast("Erro: " + err.message, true);
+      }
+    },
+    onBuyFromWatchlist: w => {
+      appState.inv = {
+        showForm: true,
+        editId: null,
+        sellId: null,
+        preset: {
+          anuncio_id: w.anuncio_id || null,
+          qtd_lds: w.qtd_lds,
+          servidor: w.servidor || "Global",
+          lds_texto: w.lds_texto || "",
+          custo_compra_brl: w.preco_efetivo_brl || "",
+          custo_mid_brl: w.mid_fee_brl || 0,
+        },
+      };
+      appState.view = "inventory";
+      renderActiveView();
+    },
     onFilterOppFromMarket: (ldVal, srvOrLatam) => {
       appState.opp.lds = ldVal;
       if (srvOrLatam === "LATAM") {
@@ -88,6 +128,8 @@ function renderActiveView() {
 
   if (appState.view === "opportunities") {
     renderOpportunities(root, appState.payload, appState.opp, appState.search, handlers);
+  } else if (appState.view === "watchlist") {
+    renderWatchlistView(root, appState.payload, appState.watch, handlers);
   } else if (appState.view === "inventory") {
     renderInventoryView(root, appState.payload, appState.inv, handlers);
   } else if (appState.view === "market") {
@@ -98,7 +140,7 @@ function renderActiveView() {
 }
 
 function isFormBusy() {
-  return Boolean(appState.inv.showForm || appState.inv.sellId || appState.opp.popoverOpen || appState.market.showManualPa);
+  return Boolean(appState.inv.showForm || appState.inv.sellId || appState.opp.popoverOpen || appState.market.showManualPa || appState.watch.showManual || appState.watch.editId || appState.watch.scanningId);
 }
 
 async function loadDashboard(silent = false) {
