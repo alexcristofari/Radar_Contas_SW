@@ -17,6 +17,7 @@ const appState = {
   inv: { showForm: false, editId: null, sellId: null, preset: null, expandedCompsId: null },
   market: { subTab: "ld", srvTab: "Global", floorSrv: "Global", metaSort: "valor_score", metaFilter: "all", expandedFloorKey: null, showManualPa: false },
 };
+let dashboardInFlight = false;
 
 function mountStaticIcons() {
   document.getElementById("brand-icon").innerHTML = ico("bolt", 17);
@@ -144,6 +145,8 @@ function isFormBusy() {
 }
 
 async function loadDashboard(silent = false) {
+  if (dashboardInFlight) return;
+  dashboardInFlight = true;
   try {
     const data = await apiJson("/api/dashboard");
     appState.payload = data;
@@ -156,6 +159,8 @@ async function loadDashboard(silent = false) {
   } catch (err) {
     document.getElementById("live-dot")?.classList.add("stale");
     if (!silent) showToast("Falha ao carregar dashboard: " + err.message, true);
+  } finally {
+    dashboardInFlight = false;
   }
 }
 
@@ -232,6 +237,7 @@ function boot() {
     }
   });
 
+  renderActiveView();
   loadDashboard(false);
   setInterval(() => loadDashboard(true), 30000);
 }

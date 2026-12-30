@@ -5,6 +5,7 @@ import json
 import re
 import sqlite3
 import statistics
+import threading
 import unicodedata
 import urllib.request
 from datetime import datetime, timedelta
@@ -162,18 +163,32 @@ def to_int(val) -> int | None:
     return int(round(num)) if num is not None else None
 
 
+_INIT_DB_LOCK = threading.Lock()
+_INITIALIZED_DBS: set[str] = set()
+
+
 def get_connection(db_path: Path) -> sqlite3.Connection:
-    db_path.parent.mkdir(parents=True, exist_ok=True)
+    is_mem = str(db_path) == ":memory:"
+    if not is_mem:
+        db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path, timeout=30.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout = 30000")
-    try:
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.execute("PRAGMA synchronous = NORMAL")
-    except Exception:
-        pass
     conn.execute("PRAGMA foreign_keys = ON")
-    init_schema(conn)
+    if is_mem:
+        init_schema(conn)
+        return conn
+    db_key = str(Path(db_path).resolve())
+    if db_key not in _INITIALIZED_DBS:
+        with _INIT_DB_LOCK:
+            if db_key not in _INITIALIZED_DBS:
+                try:
+                    conn.execute("PRAGMA journal_mode = WAL")
+                    conn.execute("PRAGMA synchronous = NORMAL")
+                except Exception:
+                    pass
+                init_schema(conn)
+                _INITIALIZED_DBS.add(db_key)
     return conn
 
 

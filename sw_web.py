@@ -2,6 +2,7 @@
 
 import argparse
 import ctypes
+import gzip
 import ipaddress
 import json
 import re
@@ -9,6 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -232,6 +234,17 @@ def _spawn_market_floors(include_meta: bool = True) -> bool:
         return False
 
 
+_DASHBOARD_CACHE_LOCK = threading.Lock()
+_DASHBOARD_CACHE: dict = {"ts": 0.0, "json_bytes": b"", "gzip_bytes": b""}
+
+
+def _invalidate_dashboard_cache() -> None:
+    with _DASHBOARD_CACHE_LOCK:
+        _DASHBOARD_CACHE["ts"] = 0.0
+        _DASHBOARD_CACHE["json_bytes"] = b""
+        _DASHBOARD_CACHE["gzip_bytes"] = b""
+
+
 class RadarWebHandler(BaseHTTPRequestHandler):
     server_version = "RadarSWWeb/1.0"
 
@@ -250,6 +263,8 @@ class RadarWebHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def _send_json(self, status: HTTPStatus, payload: dict) -> None:
+        if getattr(self, "command", "") == "POST":
+            _invalidate_dashboard_cache()
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -779,15 +794,32 @@ class RadarWebHandler(BaseHTTPRequestHandler):
             if not DB_PATH.exists():
                 self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "db_missing"})
                 return
-            conn = sw_db.get_connection(DB_PATH)
-            try:
-                sw_db.repair_ld_counts_and_prices_v1(conn)
-                payload = sw_html.build_dashboard_payload(conn)
-                payload["server_status"] = _read_status()
-                payload["ok"] = True
-                self._send_json(HTTPStatus.OK, payload)
-            finally:
-                conn.close()
+            with _DASHBOARD_CACHE_LOCK:
+                now_m = time.monotonic()
+                if not _DASHBOARD_CACHE["json_bytes"] or (now_m - _DASHBOARD_CACHE["ts"]) > 15.0:
+                    conn = sw_db.get_connection(DB_PATH)
+                    try:
+                        sw_db.repair_ld_counts_and_prices_v1(conn)
+                        payload = sw_html.build_dashboard_payload(conn)
+                        payload["server_status"] = _read_status()
+                        payload["ok"] = True
+                        json_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                        _DASHBOARD_CACHE["json_bytes"] = json_bytes
+                        _DASHBOARD_CACHE["gzip_bytes"] = gzip.compress(json_bytes, compresslevel=5)
+                        _DASHBOARD_CACHE["ts"] = time.monotonic()
+                    finally:
+                        conn.close()
+                use_gzip = "gzip" in str(self.headers.get("Accept-Encoding") or "").lower()
+                out_bytes = _DASHBOARD_CACHE["gzip_bytes"] if use_gzip else _DASHBOARD_CACHE["json_bytes"]
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            if use_gzip:
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Vary", "Accept-Encoding")
+            self.send_header("Content-Length", str(len(out_bytes)))
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            self.end_headers()
+            self.wfile.write(out_bytes)
             return
 
         if path.startswith("/api/account/"):

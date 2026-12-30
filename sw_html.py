@@ -1138,7 +1138,16 @@ def build_dashboard_payload(conn) -> dict:
             post_ts = last_seen_ts
             post_date_label = ""
 
-        g2g = sw_db.estimate_resale_margin(d, fx_rates=fx_rates, floor_overrides=floor_overrides, intl_offers=intl_buckets)
+        g2g = (
+            sw_db.estimate_resale_margin(d, fx_rates=fx_rates, floor_overrides=floor_overrides, intl_offers=intl_buckets)
+            if not (is_sold or is_exp)
+            else None
+        )
+        buyer_match_score = (
+            sw_watchlist.score_account_buyer_match(d, g2g, buyer_profile)["score"]
+            if not (is_sold or is_exp)
+            else None
+        )
         if is_sold:
             sold_cnt += 1
         elif is_exp:
@@ -1199,7 +1208,7 @@ def build_dashboard_payload(conn) -> dict:
             "g2g_ld_quality": g2g.get("ld_quality_score") if g2g else None,
             "g2g_comps_count": g2g.get("comps_count") if g2g else 0,
             "g2g_qty_floor_usd": g2g.get("qty_floor_usd") if g2g else None,
-            "buyer_match": sw_watchlist.score_account_buyer_match(d, g2g, buyer_profile)["score"],
+            "buyer_match": buyer_match_score,
             "in_watchlist": (aid in watchlist_id_set),
             "swift_base100": g2g.get("swift_base100") if g2g else None,
             "collab_orig_count": g2g.get("collab_orig_count") if g2g else 0,
