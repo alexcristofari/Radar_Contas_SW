@@ -90,6 +90,11 @@
     "aliases": "giselle"
   },
   {
+    "ld": "Gojo Light",
+    "tier": "S",
+    "aliases": "gojo light,gojo light sw,light gojo,gojo de luz,gojo luz"
+  },
+  {
     "ld": "Julianne",
     "tier": "S",
     "aliases": "julianne,juliane,juliene"
@@ -118,11 +123,6 @@
     "ld": "Pontos",
     "tier": "S",
     "aliases": "pontos"
-  },
-  {
-    "ld": "Sylvia",
-    "tier": "S",
-    "aliases": "sylvia,silvia"
   },
   {
     "ld": "Talisman",
@@ -220,11 +220,6 @@
     "aliases": "gojo dark,gojo dark (versão sw),dark gojo"
   },
   {
-    "ld": "Gojo Light",
-    "tier": "A",
-    "aliases": "gojo light,gojo light sw,light gojo,gojo de luz,gojo luz"
-  },
-  {
     "ld": "Herteit",
     "tier": "A",
     "aliases": "herteit,hertheit"
@@ -283,6 +278,11 @@
     "ld": "Shun",
     "tier": "A",
     "aliases": "shun"
+  },
+  {
+    "ld": "Sylvia",
+    "tier": "A",
+    "aliases": "sylvia,silvia"
   },
   {
     "ld": "Tanjiro Light",

@@ -3480,7 +3480,8 @@ def list_ld_market_values(conn: sqlite3.Connection) -> list[dict]:
 def apply_tier_suggestion(
     conn: sqlite3.Connection, ld_canonico: str, new_tier: str, tiers_json_path: Path | None = None
 ) -> dict | None:
-    """Aplica mudança de tier aprovada em tier_lds, ld_market_value, anuncios e tiers_ld.json."""
+    """Aplica mudança de tier aprovada apenas no SQLite (tier_lds, ld_market_value, anuncios).
+    Não altera tiers_ld.json em disco para nunca sujar o working tree git e travar o auto-deploy."""
     global _JSON_TIER_MAP_CACHE
     ld = str(ld_canonico or "").strip()
     tier = str(new_tier or "").strip().upper()
@@ -3502,24 +3503,6 @@ def apply_tier_suggestion(
     )
     conn.commit()
     _JSON_TIER_MAP_CACHE = None
-
-    if tiers_json_path is None:
-        tiers_json_path = Path(__file__).resolve().parent / "tiers_ld.json"
-    if tiers_json_path.exists():
-        try:
-            data = json.loads(tiers_json_path.read_text(encoding="utf-8"))
-            if isinstance(data, list):
-                found_entry = False
-                for entry in data:
-                    if isinstance(entry, dict) and str(entry.get("ld") or "").strip().lower() == ld.lower():
-                        entry["tier"] = tier
-                        found_entry = True
-                        break
-                if not found_entry:
-                    data.append({"ld": ld, "tier": tier, "aliases": ld.lower()})
-                tiers_json_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        except Exception:
-            pass
 
     recompute_all_tiers(conn)
     row = conn.execute("SELECT * FROM ld_market_value WHERE ld_canonico=?", (ld,)).fetchone()
