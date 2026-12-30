@@ -371,10 +371,11 @@ export function renderOpportunities(root, payload, st, searchQuery, handlers) {
   root.querySelectorAll("tr[data-aid]").forEach(tr => {
     tr.onclick = () => handlers.onOpenAccount(Number(tr.dataset.aid));
   });
-  root.querySelectorAll("[data-star-aid]").forEach(btn => {
-    btn.onclick = e => {
+  root.querySelectorAll("td.col-star").forEach(td => {
+    td.onclick = e => {
       e.stopPropagation();
-      if (handlers.onToggleWatchlist) handlers.onToggleWatchlist(Number(btn.dataset.starAid));
+      const btn = td.querySelector("[data-star-aid]");
+      if (btn && handlers.onToggleWatchlist) handlers.onToggleWatchlist(Number(btn.dataset.starAid));
     };
   });
   root.querySelectorAll("[data-preset]").forEach(b => {

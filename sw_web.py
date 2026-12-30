@@ -594,7 +594,6 @@ class RadarWebHandler(BaseHTTPRequestHandler):
                         self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_anuncio_id"})
                         return
                     res = sw_watchlist.toggle_watchlist_from_anuncio(conn, aid)
-                    sw_html.export_html(conn, HTML_PATH)
                     self._send_json(HTTPStatus.OK, {
                         "ok": True,
                         "action": res["action"],
@@ -607,7 +606,6 @@ class RadarWebHandler(BaseHTTPRequestHandler):
 
                 if path == "/api/watchlist/save":
                     item = sw_watchlist.upsert_watchlist_item(conn, body)
-                    sw_html.export_html(conn, HTML_PATH)
                     self._send_json(HTTPStatus.OK, {
                         "ok": True,
                         "item": item,
@@ -624,7 +622,6 @@ class RadarWebHandler(BaseHTTPRequestHandler):
 
                 if path == "/api/watchlist/deep-scan":
                     item = sw_watchlist.run_deep_scan_for_watchlist(conn, wid)
-                    sw_html.export_html(conn, HTML_PATH)
                     self._send_json(HTTPStatus.OK, {
                         "ok": True,
                         "item": item,
@@ -638,7 +635,6 @@ class RadarWebHandler(BaseHTTPRequestHandler):
                 if not sw_watchlist.delete_watchlist_item(conn, wid):
                     self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found"})
                     return
-                sw_html.export_html(conn, HTML_PATH)
                 self._send_json(HTTPStatus.OK, {
                     "ok": True,
                     "id": wid,

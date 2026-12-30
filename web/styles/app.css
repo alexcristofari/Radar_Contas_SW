@@ -478,8 +478,8 @@ input, select, textarea { caret-color: var(--accent-solid); font-family: inherit
   table-layout: fixed;
   width: 100%;
 }
-.opp-table .col-star { width: 4%; text-align: center; padding-left: 8px; padding-right: 4px; }
-.opp-table .col-ld { width: 29%; }
+.opp-table .col-star { width: 4.5%; text-align: center; padding-left: 6px; padding-right: 4px; cursor: pointer; }
+.opp-table .col-ld { width: 28.5%; }
 .opp-table .col-price { width: 11%; }
 .opp-table .col-roi { width: 25%; }
 .opp-table .col-source { width: 19%; }
@@ -488,8 +488,8 @@ input, select, textarea { caret-color: var(--accent-solid); font-family: inherit
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   border: 1px solid transparent;
   border-radius: 7px;
   background: transparent;

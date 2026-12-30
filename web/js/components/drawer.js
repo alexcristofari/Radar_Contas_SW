@@ -113,6 +113,7 @@ export async function openAccountDrawer(anuncioId, opts = {}) {
     const zap = wppLink(a);
     const isSold = a.status === "vendido";
     const isExp = a.status === "expirado";
+    let isWatch = Boolean(opts.isWatch);
     const isWpp = (a.origens || "").toLowerCase().includes("whatsapp");
 
     const comps = Array.isArray(g.matched_comps) ? g.matched_comps : [];
@@ -214,6 +215,7 @@ export async function openAccountDrawer(anuncioId, opts = {}) {
           ${url ? `<a class="btn btn-primary btn-sm" href="${esc(url)}" target="_blank" rel="noopener">${ico("external")} Abrir Post</a>` : ""}
           ${zap ? `<a class="btn btn-profit btn-sm" href="${esc(zap)}" target="_blank" rel="noopener">${ico("message")} Chamar Zap</a>` : ""}
           ${isWpp ? `<button class="btn btn-sm" id="btn-drw-lupa" type="button">${ico("copy")} Copiar Lupa</button>` : ""}
+          ${!isSold ? `<button class="btn btn-sm ${isWatch ? "btn-primary" : ""}" id="btn-drw-watch" type="button">${ico(isWatch ? "starFill" : "star", 13)} ${isWatch ? "Em Análise" : "Adicionar em Análise"}</button>` : ""}
           ${!isSold ? `<button class="btn btn-sm" id="btn-drw-buy" type="button">${ico("briefcase")} Comprei (Estoque)</button>` : ""}
           ${isSold
             ? `<button class="btn btn-sm" id="btn-drw-reopen" type="button">${ico("history")} Reabrir</button>`
@@ -310,6 +312,25 @@ export async function openAccountDrawer(anuncioId, opts = {}) {
         } catch (err) {
           showToast("Erro: " + err.message, true);
           reopenBtn.disabled = false;
+        }
+      };
+    }
+
+    const watchBtn = document.getElementById("btn-drw-watch");
+    if (watchBtn) {
+      watchBtn.onclick = async () => {
+        watchBtn.disabled = true;
+        try {
+          if (_onActionCallback) {
+            const res = await _onActionCallback({ type: "toggle_watchlist", id: a.id });
+            if (typeof res === "boolean") {
+              isWatch = res;
+              watchBtn.classList.toggle("btn-primary", isWatch);
+              watchBtn.innerHTML = `${ico(isWatch ? "starFill" : "star", 13)} ${isWatch ? "Em Análise" : "Adicionar em Análise"}`;
+            }
+          }
+        } finally {
+          watchBtn.disabled = false;
         }
       };
     }

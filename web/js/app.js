@@ -18,6 +18,61 @@ const appState = {
   market: { subTab: "ld", srvTab: "Global", floorSrv: "Global", metaSort: "valor_score", metaFilter: "all", expandedFloorKey: null, showManualPa: false },
 };
 let dashboardInFlight = false;
+let mutationSeq = 0;
+const inFlightStars = new Set();
+
+function applyWatchlistResponse(res) {
+  if (!appState.payload || !res) return;
+  mutationSeq += 1;
+  appState.payload.watchlist = res.items || [];
+  appState.payload.watchlist_ids = res.watchlist_ids || [];
+  if (res.buyer_profile) appState.payload.buyer_profile = res.buyer_profile;
+  const idSet = new Set(appState.payload.watchlist_ids);
+  for (const a of (appState.payload.accounts || [])) {
+    a.in_watchlist = idSet.has(a.id);
+  }
+}
+
+async function toggleWatchlist(aid) {
+  const numAid = Number(aid);
+  if (!numAid || inFlightStars.has(numAid)) return null;
+  inFlightStars.add(numAid);
+  mutationSeq += 1;
+
+  const acc = (appState.payload?.accounts || []).find(x => x.id === numAid);
+  const prevWatch = Boolean(acc?.in_watchlist);
+  const nextWatch = !prevWatch;
+  if (appState.payload) {
+    if (acc) acc.in_watchlist = nextWatch;
+    const prevIds = new Set(appState.payload.watchlist_ids || []);
+    if (nextWatch) prevIds.add(numAid);
+    else prevIds.delete(numAid);
+    appState.payload.watchlist_ids = Array.from(prevIds);
+  }
+  renderActiveView();
+
+  try {
+    const res = await apiJson("/api/watchlist/toggle", "POST", { anuncio_id: numAid });
+    applyWatchlistResponse(res);
+    const label = (res.item?.titulo || acc?.lds_texto || `#${numAid}`).slice(0, 48);
+    showToast(res.action === "added" ? `Adicionada em Em Análise: ${label}` : `Removida de Em Análise: ${label}`);
+    return res.action === "added";
+  } catch (err) {
+    mutationSeq += 1;
+    if (appState.payload) {
+      if (acc) acc.in_watchlist = prevWatch;
+      const revIds = new Set(appState.payload.watchlist_ids || []);
+      if (prevWatch) revIds.add(numAid);
+      else revIds.delete(numAid);
+      appState.payload.watchlist_ids = Array.from(revIds);
+    }
+    showToast("Erro: " + err.message, true);
+    return prevWatch;
+  } finally {
+    inFlightStars.delete(numAid);
+    renderActiveView();
+  }
+}
 
 function mountStaticIcons() {
   document.getElementById("brand-icon").innerHTML = ico("bolt", 17);
@@ -62,25 +117,12 @@ function renderActiveView() {
   const handlers = {
     rerender: () => renderActiveView(),
     refresh: () => loadDashboard(false),
-    onOpenAccount: id => openAccountDrawer(id),
+    onOpenAccount: id => openAccountDrawer(id, { isWatch: (appState.payload?.watchlist_ids || []).includes(id) }),
     onOpenAdGen: item => openAdGeneratorDrawer(item),
-    onToggleWatchlist: async aid => {
-      try {
-        const res = await apiJson("/api/watchlist/toggle", "POST", { anuncio_id: aid });
-        if (appState.payload) {
-          appState.payload.watchlist = res.items || [];
-          appState.payload.watchlist_ids = res.watchlist_ids || [];
-          appState.payload.buyer_profile = res.buyer_profile || appState.payload.buyer_profile;
-          const idSet = new Set(appState.payload.watchlist_ids);
-          for (const a of (appState.payload.accounts || [])) {
-            a.in_watchlist = idSet.has(a.id);
-          }
-        }
-        showToast(res.action === "added" ? "Adicionada em Em Análise!" : "Removida de Em Análise.");
-        renderActiveView();
-      } catch (err) {
-        showToast("Erro: " + err.message, true);
-      }
+    onToggleWatchlist: aid => toggleWatchlist(aid),
+    onWatchlistSync: res => {
+      applyWatchlistResponse(res);
+      renderActiveView();
     },
     onBuyFromWatchlist: w => {
       appState.inv = {
@@ -141,14 +183,26 @@ function renderActiveView() {
 }
 
 function isFormBusy() {
-  return Boolean(appState.inv.showForm || appState.inv.sellId || appState.opp.popoverOpen || appState.market.showManualPa || appState.watch.showManual || appState.watch.editId || appState.watch.scanningId);
+  return Boolean(
+    appState.inv.showForm ||
+    appState.inv.sellId ||
+    appState.opp.popoverOpen ||
+    appState.market.showManualPa ||
+    appState.watch.showManual ||
+    appState.watch.editId ||
+    appState.watch.scanningId ||
+    inFlightStars.size > 0 ||
+    document.querySelector(".opp-table:hover")
+  );
 }
 
 async function loadDashboard(silent = false) {
   if (dashboardInFlight) return;
   dashboardInFlight = true;
+  const seqAtStart = mutationSeq;
   try {
     const data = await apiJson("/api/dashboard");
+    if (mutationSeq !== seqAtStart) return;
     appState.payload = data;
     document.getElementById("live-dot")?.classList.remove("stale");
     if (!silent || !isFormBusy()) {
@@ -170,6 +224,8 @@ function boot() {
   initDrawer(async action => {
     if (action.type === "refresh") {
       await loadDashboard(false);
+    } else if (action.type === "toggle_watchlist") {
+      return await toggleWatchlist(action.id);
     } else if (action.type === "prefill_inventory" && action.account) {
       const a = action.account;
       appState.inv = {
@@ -239,7 +295,7 @@ function boot() {
 
   renderActiveView();
   loadDashboard(false);
-  setInterval(() => loadDashboard(true), 30000);
+  setInterval(() => loadDashboard(true), 60000);
 }
 
 boot();

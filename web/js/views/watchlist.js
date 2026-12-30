@@ -342,10 +342,11 @@ export function renderWatchlistView(root, payload, st, handlers) {
       if (!txt) { showToast("Cole o texto do anúncio primeiro.", true); return; }
       btnManS.disabled = true;
       try {
-        await apiJson("/api/watchlist/save", "POST", { raw_text: txt });
+        const res = await apiJson("/api/watchlist/save", "POST", { raw_text: txt });
         st.showManual = false;
         showToast("Dossiê criado em Em Análise!");
-        await handlers.refresh();
+        if (handlers.onWatchlistSync) handlers.onWatchlistSync(res);
+        else await handlers.refresh();
       } catch (err) {
         showToast(err.message, true);
         btnManS.disabled = false;
@@ -371,7 +372,7 @@ export function renderWatchlistView(root, payload, st, handlers) {
       b.disabled = true;
       const g = id => document.getElementById(`${id}-${wid}`);
       try {
-        await apiJson("/api/watchlist/save", "POST", {
+        const res = await apiJson("/api/watchlist/save", "POST", {
           id: wid,
           servidor: g("we-srv")?.value,
           qtd_lds: g("we-qtd")?.value,
@@ -395,7 +396,8 @@ export function renderWatchlistView(root, payload, st, handlers) {
         });
         st.editId = null;
         showToast("Dossiê atualizado!");
-        await handlers.refresh();
+        if (handlers.onWatchlistSync) handlers.onWatchlistSync(res);
+        else await handlers.refresh();
       } catch (err) {
         showToast(err.message, true);
         b.disabled = false;
@@ -407,14 +409,16 @@ export function renderWatchlistView(root, payload, st, handlers) {
       const wid = Number(b.dataset.wscan);
       st.scanningId = wid;
       handlers.rerender();
+      let scanRes = null;
       try {
-        await apiJson("/api/watchlist/deep-scan", "POST", { id: wid });
+        scanRes = await apiJson("/api/watchlist/deep-scan", "POST", { id: wid });
         showToast("Varredura profunda concluída!");
       } catch (err) {
         showToast("Erro na varredura: " + err.message, true);
       } finally {
         st.scanningId = null;
-        await handlers.refresh();
+        if (scanRes && handlers.onWatchlistSync) handlers.onWatchlistSync(scanRes);
+        else await handlers.refresh();
       }
     };
   });
@@ -430,9 +434,10 @@ export function renderWatchlistView(root, payload, st, handlers) {
       const wid = Number(b.dataset.wdel);
       b.disabled = true;
       try {
-        await apiJson("/api/watchlist/delete", "POST", { id: wid });
+        const res = await apiJson("/api/watchlist/delete", "POST", { id: wid });
         showToast("Conta removida de Em Análise.");
-        await handlers.refresh();
+        if (handlers.onWatchlistSync) handlers.onWatchlistSync(res);
+        else await handlers.refresh();
       } catch (err) {
         showToast(err.message, true);
         b.disabled = false;
